@@ -33,10 +33,12 @@ NULL
 #'
 #' The \code{model} parameter is mandatory. It is used when calculating the values
 #' for the transition matrix. For a random walk, it is created with
-#' \code{\link{rw_model}()}.
+#' \code{\link{rw_model}()}, which documents user defined transition functions of
+#' the form \code{function(edge, layers, args)}.
 #'
 #' The \code{model} parameter can also be a list with the following template:
-#' \code{list(fun = `function`, dir = `numeric`, sym = `logical`)}. \code{fun} must be a mathematical function
+#' \code{list(fun = `function`, dir = `numeric`, sym = `logical`)}. A user defined
+#' \code{fun} in a list must be a mathematical function
 #' taking a single vector \code{x} as input. \code{x[1]} contains the value for node \emph{i} and
 #' \code{x[2]} contains the value for node \emph{j} from the \code{data} input to \code{samc()}.
 #' \code{dir} determines which neighboring nodes are used and must be either \code{4} or \code{8}.
@@ -353,6 +355,7 @@ setMethod(
     function(data, absorption, fidelity, model, options = NULL) {
 
         data = rasterize(data)
+        terra::set.names(data, "") # a matrix has no layer name
         absorption = rasterize(absorption)
         fidelity = rasterize(fidelity)
 
@@ -371,6 +374,7 @@ setMethod(
     function(data, absorption, model, options = NULL) {
 
         data = rasterize(data)
+        terra::set.names(data, "") # a matrix has no layer name
         absorption = rasterize(absorption)
 
         samc_obj = samc(data, absorption, model = model, options = options)

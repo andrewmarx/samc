@@ -134,7 +134,8 @@
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
-#' @param model The model list. Uses `name`, `fun`, the number of neighbors, and for SSF, `ssc`
+#' @param model The model. Uses `name`, `fun`, the number of neighbors, `args` (`NULL` for SSF lists), and for
+#' SSF, `ssc`
 #' @param block_cells Approximate number of destination cells per strip (whole
 #' rows, at least one). The strip temporaries are about 1 kB per cell at
 #' `dir = 8`.
@@ -145,9 +146,9 @@
     dir = as.integer(.model_dir(model))
 
     if (model$name == "RW") {
-        tr = .tr_vals(x, model$fun, dir)
+        tr = .tr_vals(x, model$fun, dir, args = model$args)
     } else if (model$name == "SSF") {
-        tr = .tr_vals(x, model$fun, dir, ssc = model$ssc)
+        tr = .tr_vals(x, model$fun, dir, ssc = model$ssc, args = model$args)
     } else {
         stop("Unexpected model in .rw()", call. = FALSE)
     }
@@ -346,7 +347,8 @@
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
-#' @param model The model list. Uses `fun`, the number of neighbors, `kappa`, and `kappa_mode`
+#' @param model The model list. Uses `fun`, the number of neighbors, `args` (`NULL` for CRW lists), `kappa`, and
+#' `kappa_mode`
 #' @param block_entries Approximate number of entry slots per strip (whole
 #' rows, at least one). A strip has `(dir + 1) * dir` slots per cell.
 #'
@@ -357,7 +359,7 @@
 #' @noRd
 .crw = function(x, absorption, fidelity, model, block_entries = 2.5e5) {
     dir = as.integer(.model_dir(model))
-    tr = .tr_vals(x, model$fun, dir)
+    tr = .tr_vals(x, model$fun, dir, args = model$args)
 
     nrows = as.integer(terra::nrow(x))
     ncols = as.integer(terra::ncol(x))
@@ -601,33 +603,71 @@
 }
 
 
+#' Kernel matrix
+#'
+#' The 3x3 kernel matrix of a kernel with `dir` neighbors, with the cell at the
+#' center. The value is 1 for each neighbor included in the kernel and 0 for
+#' the center and the other cells.
+#'
+#' @param dir Either 4 or 8
+#' @return A 3x3 numeric matrix
+#' @noRd
+.kernel_matrix = function(dir) {
+    m = matrix(1, nrow = 3, ncol = 3)
+    m[2, 2] = 0
+    if (dir == 4) m[c(1, 3, 7, 9)] = 0
+
+    m
+}
+
+
 #' Transition values
 #'
 #' Calculate the unnormalized transition value for every cell and direction.
 #' The result is a vector with `dir` values per raster cell, in cell order.
 #'
-#' For RW/CRW models (`ssc = NULL`) the function value is divided by the
-#' distance between cells. For SSF models it is multiplied by the distance
-#' raised to the power `ssc`.
+#' A user defined function is called as `fun(edge, layers, args)` once per
+#' edge, and its return value is the transition value of the edge. `edge` is a
+#' list of `from_cell` and `to_cell` (raster cell numbers, `to_cell` NA for an
+#' off-map neighbor and wrapped where columns wrap, as in `.slab_nb()`),
+#' `row_offset` and `col_offset` (the `.nb_steps()` steps), `kernel_index` (the
+#' column-major index of the neighbor in a 3x3 matrix centered on the cell),
+#' `weight` (the value of the kernel matrix for the neighbor, which is 1 for
+#' every neighbor included in the kernel), and `distance` (the distance between
+#' the cells). `layers` is a list with the values of each
+#' layer of `data` in cell order, named with the layer names unless they are
+#' all empty.
 #'
-#' The value of an edge from or to an NA cell, or to an off-map neighbor, is NA
-#' for every function.
+#' A function wrapped by `.legacy_fun()` is instead called directly as
+#' `fun(c(from, to))` with the values of the two cells. For RW/CRW models
+#' (`ssc = NULL`) its value is divided by the distance between cells. For SSF
+#' models it is multiplied by the distance raised to the power `ssc`. The
+#' built-in functions are scaled by the distance in the same way.
+#'
+#' The value of an edge from or to an NA cell of the first layer, or to an
+#' off-map neighbor, is NA for every function.
 #'
 #' @param data A SpatRaster
-#' @param fun A function, or the name of a built-in function: `"1/mean(x)"`
+#' @param fun A function of the form `function(edge, layers, args)`, a function
+#' wrapped by `.legacy_fun()`, or the name of a built-in function: `"1/mean(x)"`
 #' (RW/CRW) or `"x[2]"` (SSF)
 #' @param dir Either 4 or 8
 #' @param ssc Step selection coefficient for SSF models, otherwise `NULL`
-#' @param block_cells Approximate number of cells read per
-#' `terra::focalValues()` call. Each block is processed one direction at a
-#' time, so this bounds the temporary memory (roughly 110 bytes per cell of the
-#' block) without paying the per-call overhead of reading one row at a time.
+#' @param args The `args` passed to a user defined function. `NULL` is passed
+#' as an empty list.
+#' @param block_cells Approximate number of cells per block. For the built-in
+#' functions, this is the number of cells read per `terra::focalValues()` call.
+#' Each block is processed one direction at a time, so this bounds the
+#' temporary memory (roughly 110 bytes per cell of the block) without paying
+#' the per-call overhead of reading one row at a time.
 #' @noRd
-.tr_vals = function(data, fun, dir, ssc = NULL, block_cells = 2.5e5) {
+.tr_vals = function(data, fun, dir, ssc = NULL, args = list(), block_cells = 2.5e5) {
     ssf = !is.null(ssc)
 
     if (is.function(fun)) {
-        mode = "custom"
+        # A function wrapped by .legacy_fun() is called directly with the values of the two cells
+        legacy_fun = attr(fun, "samc_legacy_fun", exact = TRUE)
+        mode = if (is.null(legacy_fun)) "edge" else "legacy"
     } else if (!ssf && fun == "1/mean(x)") {
         mode = "rw"
     } else if (ssf && fun == "x[2]") {
@@ -635,10 +675,6 @@
     } else {
         stop("Invalid transition function defined", call. = FALSE)
     }
-
-    # A function wrapped by .legacy_fun() is called directly with the values of the two cells
-    user_fun = if (is.function(fun)) attr(fun, "samc_legacy_fun", exact = TRUE) else NULL
-    if (is.null(user_fun)) user_fun = fun
 
     nrows = terra::nrow(data)
     ncols = terra::ncol(data)
@@ -648,6 +684,22 @@
 
     # focalValues() columns of the neighbors, in direction order
     nb_cols = if (dir == 4) c(2, 4, 6, 8) else c(1:4, 6:9)
+
+    if (mode == "edge") {
+        if (is.null(args)) args = list()
+
+        layers = lapply(seq_len(terra::nlyr(data)), function(i) as.double(terra::values(data[[i]], mat = FALSE)))
+        layer_names = names(data)
+        if (!all(layer_names == "")) names(layers) = layer_names
+        layer1 = layers[[1]]
+
+        nb = .nb_steps(dir)
+        kernel_index = 2L + nb$dr + 3L * (1L + nb$dc) # column-major index of [2 + dr, 2 + dc] in a 3x3 matrix
+        kernel_mat = .kernel_matrix(dir)
+        wrap = isTRUE(terra::is.lonlat(data, global = TRUE))
+        nrows_i = as.integer(nrows)
+        ncols_i = as.integer(ncols)
+    }
 
     # One column per cell and one row per direction, so that flattening it at the end puts the directions of each
     # cell next to each other
@@ -660,22 +712,50 @@
         cells = ((r1 - 1L) * ncols + 1L):(rows[length(rows)] * ncols)
         cell_rows = rep(rows, each = ncols)
 
-        # One row per cell of the block. Column 5 is the cell itself, nb_cols are its neighbors (NA if off the map)
-        vals = terra::focalValues(data, 3, r1, length(rows))
-        from = vals[, 5]
+        if (mode == "edge") {
+            cell_cols = rep(seq_len(ncols_i), length(rows))
+            from = layer1[cells]
+        } else {
+            # One row per cell of the block. Column 5 is the cell itself, nb_cols are its neighbors (NA if off the map)
+            vals = terra::focalValues(data, 3, r1, length(rows))
+            from = vals[, 5]
+        }
 
         for (j in seq_len(dir)) {
-            to = vals[, nb_cols[j]]
             step = dist_mult[cell_rows, nb_cols[j]]
 
             result[j, cells] = switch(mode,
-                rw = 2 / ((from + to) * step),
-                ssf = to * step,
-                custom = {
+                rw = 2 / ((from + vals[, nb_cols[j]]) * step),
+                ssf = vals[, nb_cols[j]] * step,
+                legacy = {
+                    to = vals[, nb_cols[j]]
+
                     # A plain loop rather than vapply(), which would add a second function call per pair
                     v = numeric(length(from))
-                    for (k in seq_along(from)) v[k] = user_fun(c(from[k], to[k]))
+                    for (k in seq_along(from)) v[k] = legacy_fun(c(from[k], to[k]))
                     v = if (ssf) v * step else v / step
+
+                    # No transition from or to an NA cell, or off the map
+                    v[is.na(from) | is.na(to)] = NA
+                    v
+                },
+                edge = {
+                    to_cell = .slab_nb(cell_rows, cell_cols, nb$dr[j], nb$dc[j], nrows_i, ncols_i, wrap)
+                    to = layer1[to_cell]
+
+                    distance = dist[cell_rows, nb_cols[j]]
+                    weight = kernel_mat[kernel_index[j]]
+                    row_offset = nb$dr[j]
+                    col_offset = nb$dc[j]
+                    k_index = kernel_index[j]
+
+                    # A plain loop rather than vapply(), which would add a second function call per edge
+                    v = numeric(length(cells))
+                    for (k in seq_along(cells)) {
+                        edge = list(from_cell = cells[k], to_cell = to_cell[k], row_offset = row_offset,
+                            col_offset = col_offset, kernel_index = k_index, weight = weight, distance = distance[k])
+                        v[k] = fun(edge, layers, args)
+                    }
 
                     # No transition from or to an NA cell, or off the map
                     v[is.na(from) | is.na(to)] = NA

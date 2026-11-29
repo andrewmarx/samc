@@ -3,7 +3,9 @@
 ## New features
 
 - New `rw_model()` function to create random walk models for the `model` argument of `samc()`. It validates its arguments when it is called. The `kernel` argument (4 or 8) sets the neighbors of each cell.
-  - Lists such as `list(fun = "1/mean(x)", dir = 8, sym = TRUE)` are still accepted by `samc()`, but is considered deprecated and may be removed in the future. For random walk models, a list is converted to the same model object as the equivalent `rw_model()` call, with `dir` as the `kernel`.
+  - A user defined transition function given to `rw_model()` has the form `function(edge, layers, args)` and is called once for each edge, and the value it returns is used as the transition value of the edge. `edge` describes the edge (`from_cell`, `to_cell`, `row_offset`, `col_offset`, `kernel_index`, `weight`, and `distance`; `weight` is the value of the kernel for the neighbor, and the returned value is not scaled by `weight` or `distance`), `layers` holds the values of `data` in cell order, and `args` is a list of user data, given to `rw_model()`, that is passed to the function unchanged.
+  - `sym` is stored as given. It defaults to `TRUE` for `"1/mean(x)"` and `FALSE` for user defined functions.
+  - Lists such as `list(fun = "1/mean(x)", dir = 8, sym = TRUE)` are still accepted by `samc()`, but are considered deprecated and may be removed in the future. A user defined function in a list keeps the form `function(x)`. For random walk models, a list is converted to a model object with `dir` as the `kernel`; for a named function, this is the same object as the equivalent `rw_model()` call.
 
 ## Bug fixes
 

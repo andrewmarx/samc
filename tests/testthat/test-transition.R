@@ -16,8 +16,8 @@ test_that("edges from or to NA cells or off the map have NA transition values fo
     for (dir in c(4, 8)) {
         # The same NA pattern as the named function, for RW/CRW and SSF values
         named_na = is.na(samc:::.tr_vals(r, "1/mean(x)", dir))
-        expect_identical(is.na(samc:::.tr_vals(r, const, dir)), named_na)
-        expect_identical(is.na(samc:::.tr_vals(r, const, dir, ssc = 1.5)), named_na)
+        expect_identical(is.na(samc:::.tr_vals(r, samc:::.legacy_fun(const), dir)), named_na)
+        expect_identical(is.na(samc:::.tr_vals(r, samc:::.legacy_fun(const), dir, ssc = 1.5)), named_na)
 
         # Explicit Q matrix: the value of each edge between two non-NA cells is 1 / distance, normalized over those
         # edges only
@@ -49,7 +49,7 @@ test_that("edges from or to NA cells or off the map have NA transition values fo
     g = terra::rast(nrows = 4, ncols = 6, xmin = -180, xmax = 180, ymin = -60, ymax = 60, crs = "EPSG:4326")
     terra::values(g) = c(1:7, NA, 9:24)
     for (dir in c(4, 8)) {
-        expect_identical(is.na(samc:::.tr_vals(g, const, dir)), is.na(samc:::.tr_vals(g, "1/mean(x)", dir)))
+        expect_identical(is.na(samc:::.tr_vals(g, samc:::.legacy_fun(const), dir)), is.na(samc:::.tr_vals(g, "1/mean(x)", dir)))
     }
 })
 
