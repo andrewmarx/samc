@@ -74,6 +74,7 @@ reference:
       - map
       - pairwise
       - rasterize
+      - rw_model
       - samc
   - title: "Analytical Functions"
     contents:

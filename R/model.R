@@ -1,0 +1,135 @@
+# Copyright (c) 2024 Andrew Marx. All rights reserved.
+# Licensed under AGPLv3.0. See LICENSE file in the project root for details.
+
+# Model objects are validated lists with the class c("samc_model", "list").
+# Registering the class lets them be used where S4 expects a "list", including
+# the `model` slot of the samc class and the signatures of the samc() methods.
+methods::setOldClass(c("samc_model", "list"))
+
+
+# Named transition functions supported by the RW model
+.rw_funs = c("1/mean(x)")
+
+
+#' Random walk model
+#'
+#' Create a random walk (RW) model for use with \code{\link{samc}()}
+#'
+#' The model describes how the values of the transition matrix are calculated
+#' from the \code{data} input to \code{\link{samc}()}.
+#'
+#' \strong{Kernel}
+#'
+#' \code{kernel} defines the neighbors of a cell. \code{kernel = 4} gives the 4
+#' orthogonal neighbors and \code{kernel = 8} adds the 4 diagonal neighbors. The
+#' transition value of an edge, where an edge is one direction of a pair of
+#' neighboring cells, is the result of the transition function divided by the
+#' distance between the centers of the two cells. The distance is 1 for
+#' orthogonal neighbors and \code{sqrt(2)} for diagonal neighbors on projected
+#' rasters and matrices, and the distance in meters on longitude/latitude
+#' rasters.
+#'
+#' \strong{Named functions}
+#'
+#' \code{fun} can be the name of a built-in function, given as a string. Named
+#' functions are significantly faster to build than user defined functions. The
+#' RW model supports \code{"1/mean(x)"}, the reciprocal of the arithmetic mean
+#' of the \code{data} values of the two cells. The \code{"conv"} method only
+#' supports the \code{"1/mean(x)"} named function.
+#'
+#' \strong{User defined functions}
+#'
+#' A user defined function takes a single vector \code{x} and returns a single
+#' numeric value. It is called once for each edge. \code{x[1]} is the
+#' \code{data} value of the cell the transition is from, and \code{x[2]} is the
+#' \code{data} value of the cell it is to. The transition value of an edge from
+#' or to an \code{NA} cell, or to a cell outside the map, is always \code{NA},
+#' whatever the function returns.
+#'
+#' \strong{Symmetry}
+#'
+#' \code{sym} declares whether the transition function gives the same value for
+#' both directions of each pair of neighboring cells, so that
+#' \code{fun(c(a, b))} equals \code{fun(c(b, a))}. It is stored as given, for
+#' named and user defined functions alike.
+#'
+#' \strong{List form}
+#'
+#' \code{samc()} also accepts the list form
+#' \code{model = list(fun = fun, dir = dir, sym = sym)}, where \code{dir} takes
+#' the values of \code{kernel}. The list may also contain \code{name = "RW"}.
+#'
+#' @param fun A user defined function of the form \code{function(x)}, or the
+#' name of a supported named function as a string. Defaults to
+#' \code{"1/mean(x)"}.
+#' @param kernel The neighbors of each cell. Must be either \code{4} or
+#' \code{8}.
+#' @param sym A single \code{TRUE} or \code{FALSE} value. Whether \code{fun}
+#' gives the same value for both directions of each pair of neighboring cells.
+#' Defaults to \code{TRUE} for \code{fun = "1/mean(x)"} and \code{FALSE}
+#' otherwise.
+#'
+#' @return A \code{samc_model} object (a list with elements \code{name},
+#' \code{fun}, \code{kernel}, and \code{sym})
+#'
+#' @seealso \code{\link{samc}()}
+#'
+#' @examples
+#' # Named transition function
+#' model = rw_model(fun = "1/mean(x)", kernel = 8)
+#' model$sym
+#'
+#' # User defined transition function: the reciprocal of the mean of the values
+#' # of the two cells, which gives the same transition values as "1/mean(x)"
+#' model = rw_model(fun = function(x) 1 / mean(x), kernel = 8, sym = TRUE)
+#'
+#' # User defined transition function that only uses the value of the cell the
+#' # transition is to, which is not symmetric
+#' model = rw_model(fun = function(x) 1 / x[2], kernel = 4)
+#' model$sym
+#'
+#' @export
+
+rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(x)")) {
+    .validate_rw_model(list(name = "RW", fun = fun, kernel = kernel, sym = sym))
+}
+
+
+#' Validate an RW model
+#'
+#' Checks the elements of an RW model and returns them as a `samc_model`
+#' object, in the order `name`, `fun`, `kernel`, `sym`.
+#'
+#' @param x A list or `samc_model` object with elements `name`, `fun`,
+#' `kernel`, and `sym`
+#' @return A `samc_model` object
+#' @noRd
+.validate_rw_model = function(x) {
+    fields = c("name", "fun", "kernel", "sym")
+    x = unclass(x)
+    x_names = names(x)
+
+    missing_args = fields[!(fields %in% x_names)]
+    if (length(missing_args) > 0)
+        stop(paste("Missing argument in model:", paste(missing_args, collapse = ", ")), call. = FALSE)
+
+    if (!identical(x$name, "RW"))
+        stop("`name` must be \"RW\" for a random walk model", call. = FALSE)
+
+    .check_model_fun(x$fun, .rw_funs, "RW")
+
+    if (!.is_valid_dir(x$kernel))
+        stop("`kernel` must be set to either 4 or 8", call. = FALSE)
+
+    if (!.is_single_logical(x$sym))
+        stop("`sym` must be set to either TRUE or FALSE", call. = FALSE)
+
+    unknown_args = x_names[!(x_names %in% fields)]
+    if (length(unknown_args) > 0)
+        stop(paste("Unknown argument in model:", paste(unknown_args, collapse = ", ")), call. = FALSE)
+
+    model = x[fields]
+    class(model) = c("samc_model", "list")
+
+    model
+}

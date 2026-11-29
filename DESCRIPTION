@@ -69,6 +69,7 @@ Collate:
     'internal-validation.R'
     'locate.R'
     'map.R'
+    'model.R'
     'mortality.R'
     'pairwise.R'
     'rasterize.R'

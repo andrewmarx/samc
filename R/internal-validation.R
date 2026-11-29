@@ -164,7 +164,7 @@
 #' @noRd
 .validate_rw = function(x, method) {
     args = c("name", "fun", "dir", "sym")
-    funs = c("1/mean(x)")
+    funs = .rw_funs
     methods = c("direct", "iter", "conv")
 
     .validate_model_common(x, args, funs, methods, method)
