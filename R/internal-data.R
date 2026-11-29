@@ -96,7 +96,7 @@ setMethod(
         for (i in seq_len(nrow(x))) {
             .validate_locations(samc, x[i, 1])
 
-            if (!(x[i, 2] %in% 1:samc@model$dir)) stop(paste0("Invalid direction. Must be a single integer from 1-", samc@model$dir), call. = FALSE)
+            if (!(x[i, 2] %in% 1:.model_dir(samc@model))) stop(paste0("Invalid direction. Must be a single integer from 1-", .model_dir(samc@model)), call. = FALSE)
         }
 
         return(x)

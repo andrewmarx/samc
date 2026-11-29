@@ -164,7 +164,7 @@ setMethod(
         options = .validate_options(options)
         model = .validate_model(model, options$method)
 
-        directions = model$dir
+        directions = .model_dir(model)
         symm = model$sym
 
         # Make sure the input data all aligns

@@ -134,7 +134,7 @@
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
-#' @param model The model list. Uses `name`, `fun`, `dir`, and for SSF, `ssc`
+#' @param model The model list. Uses `name`, `fun`, the number of neighbors, and for SSF, `ssc`
 #' @param block_cells Approximate number of destination cells per strip (whole
 #' rows, at least one). The strip temporaries are about 1 kB per cell at
 #' `dir = 8`.
@@ -142,7 +142,7 @@
 #' @return A dgCMatrix
 #' @noRd
 .rw = function(x, absorption, fidelity, model, block_cells = 2e4) {
-    dir = as.integer(model$dir)
+    dir = as.integer(.model_dir(model))
 
     if (model$name == "RW") {
         tr = .tr_vals(x, model$fun, dir)
@@ -346,7 +346,7 @@
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
-#' @param model The model list. Uses `fun`, `dir`, `kappa`, and `kappa_mode`
+#' @param model The model list. Uses `fun`, the number of neighbors, `kappa`, and `kappa_mode`
 #' @param block_entries Approximate number of entry slots per strip (whole
 #' rows, at least one). A strip has `(dir + 1) * dir` slots per cell.
 #'
@@ -356,7 +356,7 @@
 #' (`abs`)
 #' @noRd
 .crw = function(x, absorption, fidelity, model, block_entries = 2.5e5) {
-    dir = as.integer(model$dir)
+    dir = as.integer(.model_dir(model))
     tr = .tr_vals(x, model$fun, dir)
 
     nrows = as.integer(terra::nrow(x))

@@ -16,6 +16,16 @@
     samc@model$name %in% c("RW", "SSF")
 }
 
+#' Number of neighbors of a model
+#'
+#' The number of neighbors (4 or 8) of each cell.
+#'
+#' @param model A model list
+#' @noRd
+.model_dir = function(model) {
+    model$dir
+}
+
 #' Test whether a samc object uses the correlated random walk (CRW) model
 #'
 #' @param samc samc model
