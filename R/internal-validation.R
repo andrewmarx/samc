@@ -86,8 +86,14 @@
             .validate_rw(x, method)
             x = .as_samc_model(x)
         },
-        CRW = .validate_crw(x, method),
-        SSF = .validate_ssf(x, method),
+        CRW = {
+            .validate_crw(x, method)
+            if (is.function(x$fun)) x$fun = .legacy_fun(x$fun)
+        },
+        SSF = {
+            .validate_ssf(x, method)
+            if (is.function(x$fun)) x$fun = .legacy_fun(x$fun)
+        },
         stop("Invalid model name", call. = FALSE)
     )
 

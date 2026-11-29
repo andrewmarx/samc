@@ -17,29 +17,34 @@ test_that("rw_model() returns a validated samc_model", {
     expect_identical(rw_model(kernel = 4)$kernel, 4)
     expect_identical(rw_model(kernel = 8L)$kernel, 8L)
 
-    mf = rw_model(fun = inv_mean, kernel = 4)
-    expect_identical(unclass(mf), list(name = "RW", fun = inv_mean, kernel = 4, sym = FALSE))
-
-    mf = rw_model(fun = inv_mean, kernel = 4, sym = TRUE)
-    expect_identical(unclass(mf), list(name = "RW", fun = inv_mean, kernel = 4, sym = TRUE))
-
-    # The signature of a user defined function is not checked
-    expect_identical(rw_model(fun = max)$fun, max)
+    mf = rw_model(kernel = 4, sym = FALSE)
+    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, sym = FALSE))
 
     # rw_model() has no dir argument
     expect_error(rw_model(dir = 8), "unused argument")
 })
 
 test_that("rw_model() stores sym as given and defaults it by fun", {
-    # Defaults: TRUE for "1/mean(x)", FALSE for user defined functions
+    # Default: TRUE for "1/mean(x)"
     expect_true(rw_model(fun = "1/mean(x)")$sym)
-    expect_false(rw_model(fun = inv_mean)$sym)
 
-    # A given sym is never changed, for named and user defined functions alike
+    # A given sym is never changed
     expect_false(rw_model(fun = "1/mean(x)", sym = FALSE)$sym)
     expect_true(rw_model(fun = "1/mean(x)", sym = TRUE)$sym)
-    expect_false(rw_model(fun = inv_mean, sym = FALSE)$sym)
-    expect_true(rw_model(fun = inv_mean, sym = TRUE)$sym)
+
+    # A list keeps sym as given for user defined functions
+    expect_false(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = FALSE))$sym)
+    expect_true(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE))$sym)
+})
+
+test_that("rw_model() does not accept user defined functions yet", {
+    msg = "User defined functions in `rw_model\\(\\)` are not available"
+    expect_error(rw_model(fun = inv_mean), msg)
+    expect_error(rw_model(fun = inv_mean, kernel = 4, sym = TRUE), msg)
+    expect_error(rw_model(fun = max), msg)
+
+    err = tryCatch(rw_model(fun = inv_mean), error = function(e) e)
+    expect_null(conditionCall(err))
 })
 
 test_that("rw_model() rejects invalid fun with a message naming the argument", {
@@ -70,12 +75,11 @@ test_that("rw_model() rejects invalid kernel with a message naming the argument"
     expect_error(rw_model(kernel = matrix(1, 3, 3)), msg)
     expect_error(rw_model(kernel = array(4, c(1, 1, 1))), msg)
 
-    expect_error(rw_model(fun = inv_mean, kernel = 6), msg)
 })
 
 test_that("rw_model() rejects invalid sym with a message naming the argument", {
     msg = "`sym` must be set to either TRUE or FALSE"
-    for (fun in list("1/mean(x)", inv_mean)) {
+    for (fun in list("1/mean(x)")) {
         expect_error(rw_model(fun = fun, sym = NA), msg)
         expect_error(rw_model(fun = fun, sym = "TRUE"), msg)
         expect_error(rw_model(fun = fun, sym = c(TRUE, FALSE)), msg)
@@ -166,13 +170,11 @@ test_that("RW lists are converted to the same samc_model as rw_model()", {
     # sym is kept as given, for named and user defined functions alike
     expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE)),
                      rw_model(fun = "1/mean(x)", kernel = 8, sym = FALSE))
-    expect_identical(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = FALSE)),
-                     rw_model(fun = inv_mean, kernel = 4, sym = FALSE))
-    expect_identical(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE)),
-                     rw_model(fun = inv_mean, kernel = 4, sym = TRUE))
+    m_user = samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE))
+    expect_identical(unclass(m_user)[c("name", "kernel", "sym")], list(name = "RW", kernel = 4, sym = TRUE))
 
-    # The function of a list is stored unchanged
-    expect_identical(samc:::.as_samc_model(list(fun = inv_mean, dir = 8, sym = FALSE))$fun, inv_mean)
+    # The user function of a list is stored in a wrapper that keeps the original
+    expect_identical(attr(samc:::.as_samc_model(list(fun = inv_mean, dir = 8, sym = FALSE))$fun, "samc_legacy_fun"), inv_mean)
 })
 
 test_that(".validate_model() returns a samc_model for RW and a list for CRW and SSF", {
@@ -266,33 +268,33 @@ test_that("a named fun gives identical samc objects from a list and from rw_mode
 })
 
 test_that("a user defined fun gives identical samc objects from a list and from rw_model()", {
-    a = samc(model_res, model_abs, model = rw_model(fun = inv_mean, kernel = 4))
+    a = samc(model_res, model_abs, model = rw_model(kernel = 4))
     b = samc(model_res, model_abs, model = list(fun = inv_mean, dir = 4, sym = FALSE))
-    expect_identical(a@model$fun, inv_mean)
-    expect_same_samc(a, b)
+    expect_identical(attr(b@model$fun, "samc_legacy_fun"), inv_mean)
+    expect_equal(b$p_matrix, a$p_matrix, tolerance = 1e-12)
 
     res_r = terra::rast(model_res, crs = "local")
     abs_r = terra::rast(model_abs, crs = "local")
-    a = samc(res_r, abs_r, model = rw_model(fun = inv_mean, kernel = 8, sym = TRUE))
+    a = samc(res_r, abs_r, model = rw_model(kernel = 8, sym = TRUE))
     b = samc(res_r, abs_r, model = list(name = "RW", fun = inv_mean, dir = 8, sym = TRUE))
-    expect_same_samc(a, b)
+    expect_identical(attr(b@model$fun, "samc_legacy_fun"), inv_mean)
+    expect_equal(b$p_matrix, a$p_matrix, tolerance = 1e-12)
 })
 
-test_that("a user defined 1/mean gives the same P matrix as the named function and the list form", {
+test_that("a user defined 1/mean in a list gives the same P matrix as the named function", {
     for (k in c(4, 8)) {
         named = samc(model_res, model_abs, model = rw_model(kernel = k))
-        user = samc(model_res, model_abs, model = rw_model(fun = inv_mean, kernel = k, sym = TRUE))
         listed = samc(model_res, model_abs, model = list(fun = inv_mean, dir = k, sym = TRUE))
 
-        expect_equal(user$p_matrix, named$p_matrix, tolerance = 1e-12)
         expect_equal(listed$p_matrix, named$p_matrix, tolerance = 1e-12)
     }
 
-    # Asymmetric function
+    # Asymmetric function, compared with the per-pair formula
     g = function(x) 1 / (mean(x) + x[1])
     a = samc(model_res, model_abs, model = list(fun = g, dir = 4, sym = FALSE))
-    b = samc(model_res, model_abs, model = rw_model(fun = g, kernel = 4))
-    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
+    data = terra::rast(model_res, crs = "local")
+    wrapped = samc:::.tr_vals(data, a@model$fun, 4)
+    expect_equal(wrapped, samc:::.tr_vals(data, g, 4), tolerance = 1e-12)
 })
 
 test_that("rw_model() works with the direct, iter, and conv methods", {
@@ -329,7 +331,6 @@ test_that("rw_model() works with the direct, iter, and conv methods", {
     expect_equal(mortality(conv_asym_obj, init = init), mortality(conv_asym, init = init), tolerance = 1e-12)
 
     conv_msg = "Convolution currently only supports the '1/mean\\(x\\)' named function"
-    expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean), options = list(method = "conv")), conv_msg)
     expect_error(samc(res, abs, fid, model = list(fun = inv_mean, dir = 8, sym = TRUE), options = list(method = "conv")), conv_msg)
 })
 
@@ -341,4 +342,50 @@ test_that("CRW and SSF lists are stored as lists", {
     obj = samc(res_r, abs_r, model = ssf)
     expect_identical(obj@model, ssf)
     expect_false(inherits(obj@model, "samc_model"))
+})
+
+test_that("RW lists with a user defined fun are wrapped", {
+    obj = samc(model_res, model_abs, model = list(fun = inv_mean, dir = 4, sym = FALSE))
+    f = obj@model$fun
+
+    expect_s3_class(obj@model, "samc_model")
+    expect_identical(names(formals(f)), c("edge", "layers", "args"))
+    expect_identical(attr(f, "samc_legacy_fun"), inv_mean)
+
+    # Calling the wrapper reads the values of the two cells from the first layer
+    layers = list(c(2, 4, 8))
+    expect_equal(f(list(from_cell = 1, to_cell = 3), layers, list()), 1 / 5, tolerance = 1e-12)
+    expect_equal(f(list(from_cell = 3, to_cell = 2), layers, list()), 1 / 6, tolerance = 1e-12)
+
+    # Named functions are not wrapped
+    expect_identical(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 4, sym = TRUE))@model$fun, "1/mean(x)")
+})
+
+test_that("wrapped list functions give the same transition values as the per-pair formula", {
+    data = terra::rast(model_res, crs = "local")
+    g = function(x) 1 / (mean(x) + x[1])
+
+    for (k in c(4, 8)) {
+        expect_equal(samc:::.tr_vals(data, samc:::.legacy_fun(g), k), samc:::.tr_vals(data, g, k), tolerance = 1e-12)
+    }
+
+    expect_equal(samc:::.tr_vals(data, samc:::.legacy_fun(inv_mean), 8), samc:::.tr_vals(data, "1/mean(x)", 8), tolerance = 1e-12)
+})
+
+test_that("CRW and SSF lists accept function(x) and wrap it", {
+    res_r = terra::rast(testlist[[1]]$res, crs = "local")
+    abs_r = terra::rast(testlist[[1]]$abs, crs = "local")
+    f = function(x) x[2]
+
+    a = suppressWarnings(samc(res_r, abs_r, model = list(name = "SSF", fun = f, dir = 4, sym = FALSE, ssc = 1)))
+    b = suppressWarnings(samc(res_r, abs_r, model = list(name = "SSF", fun = "x[2]", dir = 4, sym = FALSE, ssc = 1)))
+    expect_identical(attr(a@model$fun, "samc_legacy_fun"), f)
+    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
+
+    crw = list(name = "CRW", fun = inv_mean, dir = 8, sym = TRUE, dist = "vonMises", kappa = 2)
+    a = suppressWarnings(samc(res_r, abs_r, model = crw))
+    crw$fun = "1/mean(x)"
+    b = suppressWarnings(samc(res_r, abs_r, model = crw))
+    expect_identical(attr(a@model$fun, "samc_legacy_fun"), inv_mean)
+    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
 })

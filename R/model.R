@@ -39,7 +39,9 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' \strong{User defined functions}
 #'
-#' A user defined function takes a single vector \code{x} and returns a single
+#' User defined functions are not available through \code{rw_model()} in this
+#' development version. In the list form, a user defined function takes a
+#' single vector \code{x} and returns a single
 #' numeric value. It is called once for each edge. \code{x[1]} is the
 #' \code{data} value of the cell the transition is from, and \code{x[2]} is the
 #' \code{data} value of the cell it is to. The transition value of an edge from
@@ -62,8 +64,7 @@ methods::setOldClass(c("samc_model", "list"))
 #' equivalent \code{rw_model()} call, which is stored in the \code{model} slot of
 #' the \code{\link{samc-class}} object.
 #'
-#' @param fun A user defined function of the form \code{function(x)}, or the
-#' name of a supported named function as a string. Defaults to
+#' @param fun The name of a supported named function as a string. Defaults to
 #' \code{"1/mean(x)"}.
 #' @param kernel The neighbors of each cell. Must be either \code{4} or
 #' \code{8}.
@@ -82,13 +83,8 @@ methods::setOldClass(c("samc_model", "list"))
 #' model = rw_model(fun = "1/mean(x)", kernel = 8)
 #' model$sym
 #'
-#' # User defined transition function: the reciprocal of the mean of the values
-#' # of the two cells, which gives the same transition values as "1/mean(x)"
-#' model = rw_model(fun = function(x) 1 / mean(x), kernel = 8, sym = TRUE)
-#'
-#' # User defined transition function that only uses the value of the cell the
-#' # transition is to, which is not symmetric
-#' model = rw_model(fun = function(x) 1 / x[2], kernel = 4)
+#' # Symmetry is stored as given
+#' model = rw_model(fun = "1/mean(x)", kernel = 4, sym = FALSE)
 #' model$sym
 #'
 #' # Create a samc object with a model
@@ -104,6 +100,10 @@ methods::setOldClass(c("samc_model", "list"))
 #' @export
 
 rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(x)")) {
+    # Temporary: remove when the fun(edge, layers, args) interface is in place
+    if (is.function(fun))
+        stop("User defined functions in `rw_model()` are not available in this development version because the function interface is changing. Use a named function, or the list form of `model`.", call. = FALSE)
+
     .validate_rw_model(list(name = "RW", fun = fun, kernel = kernel, sym = sym))
 }
 
@@ -148,11 +148,36 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(
 }
 
 
+#' Wrap a function(x) transition function
+#'
+#' Wraps a user defined transition function of the form `function(x)`, where
+#' `x` holds the values of the two cells of an edge, as a function of the form
+#' `function(edge, layers, args)` that reads the values from the first layer.
+#'
+#' The wrapper has the attribute `samc_legacy_fun`, which holds `fun`.
+#' `.tr_vals()` calls `fun` directly with the values of the two cells for a
+#' function with this attribute, which gives the same values as calling the
+#' wrapper.
+#'
+#' @param fun A function of the form `function(x)`
+#' @return A function of the form `function(edge, layers, args)`
+#' @noRd
+.legacy_fun = function(fun) {
+    force(fun)
+
+    wrapper = function(edge, layers, args) fun(c(layers[[1]][edge$from_cell], layers[[1]][edge$to_cell]))
+    attr(wrapper, "samc_legacy_fun") = fun
+
+    wrapper
+}
+
+
 #' Convert an RW model to a samc_model object
 #'
 #' A `samc_model` object is revalidated. An RW model list, already validated
 #' by `.validate_rw()`, is converted with its `dir` as the `kernel` and its
-#' `sym` as given.
+#' `sym` as given. A user defined `fun` of a list is wrapped with
+#' `.legacy_fun()`.
 #'
 #' @param x A `samc_model` object or a validated RW model list
 #' @return A `samc_model` object
@@ -160,5 +185,8 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(
 .as_samc_model = function(x) {
     if (inherits(x, "samc_model")) return(.validate_rw_model(x))
 
-    .validate_rw_model(list(name = "RW", fun = x$fun, kernel = x$dir, sym = x$sym))
+    fun = x$fun
+    if (is.function(fun)) fun = .legacy_fun(fun)
+
+    .validate_rw_model(list(name = "RW", fun = fun, kernel = x$dir, sym = x$sym))
 }

@@ -636,6 +636,10 @@
         stop("Invalid transition function defined", call. = FALSE)
     }
 
+    # A function wrapped by .legacy_fun() is called directly with the values of the two cells
+    user_fun = if (is.function(fun)) attr(fun, "samc_legacy_fun", exact = TRUE) else NULL
+    if (is.null(user_fun)) user_fun = fun
+
     nrows = terra::nrow(data)
     ncols = terra::ncol(data)
 
@@ -670,7 +674,7 @@
                 custom = {
                     # A plain loop rather than vapply(), which would add a second function call per pair
                     v = numeric(length(from))
-                    for (k in seq_along(from)) v[k] = fun(c(from[k], to[k]))
+                    for (k in seq_along(from)) v[k] = user_fun(c(from[k], to[k]))
                     v = if (ssf) v * step else v / step
 
                     # No transition from or to an NA cell, or off the map
