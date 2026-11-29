@@ -1,5 +1,10 @@
 # samc (development version)
 
+## New features
+
+- New `rw_model()` function to create random walk models for the `model` argument of `samc()`. It validates its arguments when it is called. The `kernel` argument (4 or 8) sets the neighbors of each cell.
+  - Lists such as `list(fun = "1/mean(x)", dir = 8, sym = TRUE)` are still accepted by `samc()`, but is considered deprecated and may be removed in the future. For random walk models, a list is converted to the same model object as the equivalent `rw_model()` call, with `dir` as the `kernel`.
+
 ## Bug fixes
 
 - `samc()` objects created from P matrices (`matrix` or `dgCMatrix` inputs) shared a single internal cache, so metrics for a later object could silently reuse the solver setup from an earlier one and return wrong results. Each object now gets its own cache.

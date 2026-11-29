@@ -51,9 +51,13 @@
 
 #' Validate model
 #'
-#' Validates the model for the samc() function
+#' Validates the model for the samc() function. A list without a `name` is an
+#' RW model. RW models, given as a `samc_model` object or as a list, are
+#' returned as a `samc_model` object. CRW and SSF models are returned as lists.
 #'
-#' @param x A list
+#' @param x A list or a `samc_model` object
+#' @param method The method to validate against
+#' @return A `samc_model` object for RW models, or a list for CRW and SSF models
 #' @noRd
 .validate_model = function(x, method) {
     names = names(x)
@@ -65,13 +69,23 @@
     if (length(dup_args) > 0)
         stop(paste("Duplicate argument in model:", paste(dup_args, collapse = ", ")), call. = FALSE)
 
+    if (inherits(x, "samc_model")) {
+        x = .as_samc_model(x)
+        .check_rw_method(x$fun, method)
+
+        return(x)
+    }
+
     if (!("name" %in% names)) {
         x$name = "RW"
     }
 
     switch(
         as.character(x$name),
-        RW = .validate_rw(x, method),
+        RW = {
+            .validate_rw(x, method)
+            x = .as_samc_model(x)
+        },
         CRW = .validate_crw(x, method),
         SSF = .validate_ssf(x, method),
         stop("Invalid model name", call. = FALSE)

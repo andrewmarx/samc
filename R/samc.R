@@ -31,12 +31,17 @@ NULL
 #' is assumed that there is no site fidelity (i.e., individuals will always move
 #' to an adjacent cell each time step).
 #'
-#' The \code{model} parameter is a mandatory list with the following template:
-#' \code{list(fun = `function`, dir = `numeric`, sym = `logical`)}. It is used when calculating
-#' the values for the transition matrix. \code{fun} must be a mathematical function
+#' The \code{model} parameter is mandatory. It is used when calculating the values
+#' for the transition matrix. For a random walk, it is created with
+#' \code{\link{rw_model}()}.
+#'
+#' The \code{model} parameter can also be a list with the following template:
+#' \code{list(fun = `function`, dir = `numeric`, sym = `logical`)}. \code{fun} must be a mathematical function
 #' taking a single vector \code{x} as input. \code{x[1]} contains the value for node \emph{i} and
 #' \code{x[2]} contains the value for node \emph{j} from the \code{data} input to \code{samc()}.
 #' \code{dir} determines which neighboring nodes are used and must be either \code{4} or \code{8}.
+#' For random walk models, \code{dir} is the \code{kernel} of \code{\link{rw_model}()}, and the
+#' list is converted to the same model object as the equivalent \code{\link{rw_model}()} call.
 #' \code{sym} is an optimization to reduce redundant work for when \code{fun} is commutative.
 #' It must be either \code{TRUE} or \code{FALSE}. The transition value of an edge from or to an
 #' \code{NA} cell, or to a cell outside the map, is always \code{NA}, whatever \code{fun} returns.
@@ -140,7 +145,7 @@ NULL
 #' @param data A \code{\link[terra]{SpatRaster-class}} or \code{\link[raster]{RasterLayer-class}} or \code{\link[base]{matrix}} or Matrix package dgCMatrix sparse matrix.
 #' @param absorption A \code{\link[terra]{SpatRaster-class}} or \code{\link[raster]{RasterLayer-class}} or \code{\link[base]{matrix}}
 #' @param fidelity A \code{\link[terra]{SpatRaster-class}} or \code{\link[raster]{RasterLayer-class}} or \code{\link[base]{matrix}}
-#' @param model A list with args for constructing a transition matrix.
+#' @param model A model object from \code{\link{rw_model}()}, or a list with args for constructing a transition matrix.
 #' @param options A list of options that changes how the samc behaves computationally.
 #'
 #' @return A \code{\link{samc-class}} object

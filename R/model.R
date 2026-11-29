@@ -58,6 +58,9 @@ methods::setOldClass(c("samc_model", "list"))
 #' \code{samc()} also accepts the list form
 #' \code{model = list(fun = fun, dir = dir, sym = sym)}, where \code{dir} takes
 #' the values of \code{kernel}. The list may also contain \code{name = "RW"}.
+#' \code{samc()} converts the list to the same \code{samc_model} object as the
+#' equivalent \code{rw_model()} call, which is stored in the \code{model} slot of
+#' the \code{\link{samc-class}} object.
 #'
 #' @param fun A user defined function of the form \code{function(x)}, or the
 #' name of a supported named function as a string. Defaults to
@@ -87,6 +90,16 @@ methods::setOldClass(c("samc_model", "list"))
 #' # transition is to, which is not symmetric
 #' model = rw_model(fun = function(x) 1 / x[2], kernel = 4)
 #' model$sym
+#'
+#' # Create a samc object with a model
+#' res_data = samc::example_split_corridor$res
+#' abs_data = samc::example_split_corridor$abs
+#'
+#' samc_obj = samc(res_data, abs_data, model = rw_model(fun = "1/mean(x)", kernel = 8))
+#'
+#' # The equivalent list form gives the same model
+#' samc_list = samc(res_data, abs_data, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE))
+#' identical(samc_obj@model, samc_list@model)
 #'
 #' @export
 
@@ -132,4 +145,20 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(
     class(model) = c("samc_model", "list")
 
     model
+}
+
+
+#' Convert an RW model to a samc_model object
+#'
+#' A `samc_model` object is revalidated. An RW model list, already validated
+#' by `.validate_rw()`, is converted with its `dir` as the `kernel` and its
+#' `sym` as given.
+#'
+#' @param x A `samc_model` object or a validated RW model list
+#' @return A `samc_model` object
+#' @noRd
+.as_samc_model = function(x) {
+    if (inherits(x, "samc_model")) return(.validate_rw_model(x))
+
+    .validate_rw_model(list(name = "RW", fun = x$fun, kernel = x$dir, sym = x$sym))
 }

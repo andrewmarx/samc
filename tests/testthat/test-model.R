@@ -136,3 +136,209 @@ test_that("a modified samc_model is revalidated", {
     expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8)), "Missing argument in model: sym")
     expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8, sym = TRUE, dir = 8)), "`fun` must be a function")
 })
+
+
+model_res = samc::example_split_corridor$res
+model_abs = samc::example_split_corridor$abs
+
+# Compares every slot of two samc objects except those that hold external
+# pointers or environments
+expect_same_samc = function(a, b) {
+    for (s in setdiff(methods::slotNames(a), c("map", "conv_cache", ".cache"))) {
+        testthat::expect_identical(methods::slot(a, s), methods::slot(b, s), label = paste0("slot ", s))
+    }
+    testthat::expect_identical(terra::values(a@map), terra::values(b@map))
+}
+
+
+test_that("RW lists are converted to the same samc_model as rw_model()", {
+    m = rw_model()
+    expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE)), m)
+    expect_identical(samc:::.as_samc_model(list(name = "RW", sym = TRUE, dir = 8, fun = "1/mean(x)")), m)
+    expect_identical(samc:::.as_samc_model(m), m)
+
+    # dir becomes kernel
+    m4 = samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 4, sym = TRUE))
+    expect_identical(m4, rw_model(kernel = 4))
+    expect_identical(m4$kernel, 4)
+    expect_null(m4$dir)
+
+    # sym is kept as given, for named and user defined functions alike
+    expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE)),
+                     rw_model(fun = "1/mean(x)", kernel = 8, sym = FALSE))
+    expect_identical(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = FALSE)),
+                     rw_model(fun = inv_mean, kernel = 4, sym = FALSE))
+    expect_identical(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE)),
+                     rw_model(fun = inv_mean, kernel = 4, sym = TRUE))
+
+    # The function of a list is stored unchanged
+    expect_identical(samc:::.as_samc_model(list(fun = inv_mean, dir = 8, sym = FALSE))$fun, inv_mean)
+})
+
+test_that(".validate_model() returns a samc_model for RW and a list for CRW and SSF", {
+    expect_identical(samc:::.validate_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE), "direct"), rw_model())
+    expect_identical(samc:::.validate_model(list(name = "RW", fun = "1/mean(x)", dir = 4, sym = TRUE), "iter"), rw_model(kernel = 4))
+    expect_identical(samc:::.validate_model(rw_model(), "conv"), rw_model())
+
+    crw = list(name = "CRW", fun = "1/mean(x)", dir = 8, sym = TRUE, dist = "vonMises", kappa = 1)
+    expect_identical(samc:::.validate_model(crw, "direct"), crw)
+
+    ssf = list(name = "SSF", fun = "x[2]", dir = 4, sym = FALSE, ssc = 1)
+    expect_identical(samc:::.validate_model(ssf, "direct"), ssf)
+
+    expect_identical(samc:::.model_dir(rw_model(kernel = 4)), 4)
+    expect_identical(samc:::.model_dir(crw), 8)
+    expect_identical(samc:::.model_dir(ssf), 4)
+})
+
+test_that("RW lists keep the list argument names in their messages", {
+    expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE, args = list())),
+                 "Unknown argument in model: args$")
+    expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE, kernel = 8)),
+                 "Unknown argument in model: kernel$")
+    expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", kernel = 8, sym = TRUE)),
+                 "Missing argument in model: dir$")
+    expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 5, sym = TRUE)),
+                 "`dir` must be set to either 4 or 8")
+})
+
+test_that("a modified samc_model is revalidated by samc()", {
+    m = rw_model()
+    m$kernel = 4
+    expect_identical(samc(model_res, model_abs, model = m)@model, rw_model(kernel = 4))
+
+    m = rw_model()
+    m$kernel = 5
+    expect_error(samc(model_res, model_abs, model = m), "`kernel` must be set to either 4 or 8")
+
+    m = rw_model()
+    m$sym = NA
+    expect_error(samc(model_res, model_abs, model = m), "`sym` must be set to either TRUE or FALSE")
+
+    m = rw_model()
+    m$fun = "x[2]"
+    expect_error(samc(model_res, model_abs, model = m), "is not a named function supported by the RW model")
+
+    m = rw_model()
+    m$name = "CRW"
+    expect_error(samc(model_res, model_abs, model = m), "`name` must be \"RW\" for a random walk model")
+
+    m = rw_model()
+    m$kernel = NULL
+    expect_error(samc(model_res, model_abs, model = m), "Missing argument in model: kernel$")
+
+    m = rw_model()
+    m$dir = 8
+    expect_error(samc(model_res, model_abs, model = m), "Unknown argument in model: dir$")
+
+    m = rw_model()
+    m[["kernel"]] = NULL
+    m = c(m, kernel = 8, kernel = 4)
+    class(m) = c("samc_model", "list")
+    expect_error(samc(model_res, model_abs, model = m), "Duplicate argument in model: kernel$")
+})
+
+test_that("a named fun gives identical samc objects from a list and from rw_model()", {
+    for (k in c(4, 8)) {
+        a = samc(model_res, model_abs, model = rw_model("1/mean(x)", k))
+        b = samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = k, sym = TRUE))
+        expect_identical(a@model, rw_model("1/mean(x)", k))
+        expect_identical(samc:::.model_dir(a@model), k)
+        expect_null(a@model$dir)
+        expect_same_samc(a, b)
+    }
+
+    # sym given as FALSE on both paths
+    a = samc(model_res, model_abs, model = rw_model("1/mean(x)", 8, sym = FALSE))
+    b = samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, sym = FALSE))
+    expect_false(a@model$sym)
+    expect_same_samc(a, b)
+
+    # Raster inputs and the fidelity argument
+    res_r = terra::rast(model_res, crs = "local")
+    abs_r = terra::rast(model_abs, crs = "local")
+    fid_r = abs_r
+    fid_r[is.finite(fid_r)] = 0.1
+    a = samc(res_r, abs_r, fid_r, model = rw_model())
+    b = samc(res_r, abs_r, fid_r, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE))
+    expect_identical(a@model, rw_model())
+    expect_same_samc(a, b)
+})
+
+test_that("a user defined fun gives identical samc objects from a list and from rw_model()", {
+    a = samc(model_res, model_abs, model = rw_model(fun = inv_mean, kernel = 4))
+    b = samc(model_res, model_abs, model = list(fun = inv_mean, dir = 4, sym = FALSE))
+    expect_identical(a@model$fun, inv_mean)
+    expect_same_samc(a, b)
+
+    res_r = terra::rast(model_res, crs = "local")
+    abs_r = terra::rast(model_abs, crs = "local")
+    a = samc(res_r, abs_r, model = rw_model(fun = inv_mean, kernel = 8, sym = TRUE))
+    b = samc(res_r, abs_r, model = list(name = "RW", fun = inv_mean, dir = 8, sym = TRUE))
+    expect_same_samc(a, b)
+})
+
+test_that("a user defined 1/mean gives the same P matrix as the named function and the list form", {
+    for (k in c(4, 8)) {
+        named = samc(model_res, model_abs, model = rw_model(kernel = k))
+        user = samc(model_res, model_abs, model = rw_model(fun = inv_mean, kernel = k, sym = TRUE))
+        listed = samc(model_res, model_abs, model = list(fun = inv_mean, dir = k, sym = TRUE))
+
+        expect_equal(user$p_matrix, named$p_matrix, tolerance = 1e-12)
+        expect_equal(listed$p_matrix, named$p_matrix, tolerance = 1e-12)
+    }
+
+    # Asymmetric function
+    g = function(x) 1 / (mean(x) + x[1])
+    a = samc(model_res, model_abs, model = list(fun = g, dir = 4, sym = FALSE))
+    b = samc(model_res, model_abs, model = rw_model(fun = g, kernel = 4))
+    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
+})
+
+test_that("rw_model() works with the direct, iter, and conv methods", {
+    # The conv method does not support NA cells, so these use the helper fixture without NA cells
+    res = testlist[[1]]$res
+    abs = pmax(testlist[[1]]$abs, 0.00001)
+    fid = testlist[[1]]$fid
+    init = testlist[[1]]$init
+    ref = samc(res, abs, fid, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE))
+
+    direct_obj = samc(res, abs, fid, model = rw_model())
+    expect_same_samc(direct_obj, ref)
+
+    iter_obj = samc(res, abs, fid, model = rw_model(), options = list(method = "iter"))
+    expect_equal(iter_obj$solver, "iter")
+    expect_equal(mortality(iter_obj, init = init), mortality(ref, init = init), tolerance = 1e-6)
+
+    conv_obj = samc(res, abs, fid, model = rw_model(), options = list(method = "conv", threads = 1))
+    conv_list = samc(res, abs, fid, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE), options = list(method = "conv", threads = 1))
+    expect_identical(conv_obj@model, rw_model())
+    expect_identical(conv_obj@model, conv_list@model)
+    expect_equal(mortality(conv_obj, init = init, time = time), mortality(conv_list, init = init, time = time), tolerance = 1e-12)
+    expect_equal(mortality(conv_obj, init = init, time = time), mortality(ref, init = init, time = time), tolerance = 1e-6)
+    expect_equal(mortality(conv_obj, init = init), mortality(ref, init = init), tolerance = 1e-6)
+
+    conv4 = samc(res, abs, fid, model = rw_model(kernel = 4), options = list(method = "conv", threads = 1))
+    ref4 = samc(res, abs, fid, model = list(fun = "1/mean(x)", dir = 4, sym = TRUE))
+    expect_equal(mortality(conv4, init = init), mortality(ref4, init = init), tolerance = 1e-6)
+
+    # A sym given as FALSE is kept for conv, on both paths
+    conv_asym = samc(res, abs, fid, model = list(fun = "1/mean(x)", dir = 8, sym = FALSE), options = list(method = "conv", threads = 1))
+    expect_identical(conv_asym@model, rw_model(sym = FALSE))
+    conv_asym_obj = samc(res, abs, fid, model = rw_model(sym = FALSE), options = list(method = "conv", threads = 1))
+    expect_equal(mortality(conv_asym_obj, init = init), mortality(conv_asym, init = init), tolerance = 1e-12)
+
+    conv_msg = "Convolution currently only supports the '1/mean\\(x\\)' named function"
+    expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean), options = list(method = "conv")), conv_msg)
+    expect_error(samc(res, abs, fid, model = list(fun = inv_mean, dir = 8, sym = TRUE), options = list(method = "conv")), conv_msg)
+})
+
+test_that("CRW and SSF lists are stored as lists", {
+    res_r = terra::rast(testlist[[1]]$res, crs = "local")
+    abs_r = terra::rast(testlist[[1]]$abs, crs = "local")
+
+    ssf = list(name = "SSF", fun = "x[2]", dir = 4, sym = FALSE, ssc = 1)
+    obj = samc(res_r, abs_r, model = ssf)
+    expect_identical(obj@model, ssf)
+    expect_false(inherits(obj@model, "samc_model"))
+})

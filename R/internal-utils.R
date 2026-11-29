@@ -18,12 +18,13 @@
 
 #' Number of neighbors of a model
 #'
-#' The number of neighbors (4 or 8) of each cell.
+#' The number of neighbors (4 or 8) of each cell: the `kernel` of a
+#' `samc_model` object, or the `dir` of a model list.
 #'
-#' @param model A model list
+#' @param model A `samc_model` object or a model list
 #' @noRd
 .model_dir = function(model) {
-    model$dir
+    if (inherits(model, "samc_model")) model$kernel else model$dir
 }
 
 #' Test whether a samc object uses the correlated random walk (CRW) model
