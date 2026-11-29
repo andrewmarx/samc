@@ -81,6 +81,46 @@
 }
 
 
+#' Check model function
+#'
+#' Validates that `fun` is a function or the name of a named function supported
+#' by the model
+#'
+#' @param fun The function value to check
+#' @param funs Character vector of the named functions supported by the model
+#' @param model_name The name of the model, used in the error message
+#' @noRd
+.check_model_fun = function(fun, funs, model_name) {
+    if (!is.function(fun)) {
+        if (!.is_single_string(fun))
+            stop("`fun` must be a function or the name of a supported named function", call. = FALSE)
+
+        if (!(fun %in% funs)) {
+            supported = paste0("\"", funs, "\"", collapse = ", ")
+            stop(paste0("`fun` = \"", fun, "\" is not a named function supported by the ", model_name,
+                        " model. Supported names: ", supported), call. = FALSE)
+        }
+    }
+}
+
+
+#' Check RW method
+#'
+#' Validates the method for the RW model: it must be a supported method, and
+#' the convolution method only supports the '1/mean(x)' named function
+#'
+#' @param fun The function value of the model
+#' @param method The method to validate
+#' @noRd
+.check_rw_method = function(fun, method) {
+    if (!(method %in% c("direct", "iter", "conv")))
+        stop("Invalid method for model", call. = FALSE)
+
+    if (method == "conv" && !identical(fun, "1/mean(x)"))
+        stop("Convolution currently only supports the '1/mean(x)' named function.", call. = FALSE)
+}
+
+
 #' Validate args common to all transition models
 #'
 #' Checks the shared argument structure (required args, fun/dir/sym types,
@@ -99,16 +139,7 @@
     if (length(missing_args) > 0)
         stop(paste("Missing argument in model:", paste(missing_args, collapse = ", ")), call. = FALSE)
 
-    if (!is.function(x$fun)) {
-        if (!.is_single_string(x$fun))
-            stop("`fun` must be a function or the name of a supported named function", call. = FALSE)
-
-        if (!(x$fun %in% funs)) {
-            supported = paste0("\"", funs, "\"", collapse = ", ")
-            stop(paste0("`fun` = \"", x$fun, "\" is not a named function supported by the ", x$name,
-                        " model. Supported names: ", supported), call. = FALSE)
-        }
-    }
+    .check_model_fun(x$fun, funs, x$name)
 
     if (!.is_valid_dir(x$dir))
         stop("`dir` must be set to either 4 or 8", call. = FALSE)
@@ -138,8 +169,7 @@
 
     .validate_model_common(x, args, funs, methods, method)
 
-    if (method == "conv" && !identical(x$fun, "1/mean(x)"))
-        stop("Convolution currently only supports the '1/mean(x)' named function.", call. = FALSE)
+    .check_rw_method(x$fun, method)
 }
 
 
