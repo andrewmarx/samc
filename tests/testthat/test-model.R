@@ -24,8 +24,8 @@ test_that("rw_model() returns a validated samc_model", {
     expect_identical(rw_model(kernel = 4)$kernel, 4)
     expect_identical(rw_model(kernel = 8L)$kernel, 8L)
 
-    mf = rw_model(kernel = 4, sym = FALSE)
-    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, sym = FALSE, args = list()))
+    mf = rw_model(kernel = 4)
+    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, sym = TRUE, args = list()))
 
     # User defined functions are stored as given
     mu = rw_model(fun = inv_mean_edge, kernel = 4)
@@ -44,15 +44,27 @@ test_that("rw_model() returns a validated samc_model", {
     expect_error(rw_model(dir = 8), "unused argument")
 })
 
-test_that("rw_model() stores sym as given and defaults it by fun", {
-    # Default: TRUE for "1/mean(x)"
+test_that("sym of a named function comes from the lookup and cannot be given", {
     expect_true(rw_model(fun = "1/mean(x)")$sym)
+    expect_identical(rw_model(fun = "1/mean(x)")$sym, unname(samc:::.rw_named_sym["1/mean(x)"]))
+    expect_identical(names(samc:::.rw_named_sym), samc:::.rw_funs)
 
-    # A given sym is never changed
-    expect_false(rw_model(fun = "1/mean(x)", sym = FALSE)$sym)
-    expect_true(rw_model(fun = "1/mean(x)", sym = TRUE)$sym)
+    msg = "`sym` cannot be set when `fun` is a named function"
+    expect_error(rw_model(fun = "1/mean(x)", sym = TRUE), msg)
+    expect_error(rw_model(fun = "1/mean(x)", sym = FALSE), msg)
+    expect_error(rw_model(sym = NA), msg)
 
-    # Default: FALSE for a user defined function, and a given sym is kept
+    # The lookup drives the value for any named function
+    ns = asNamespace("samc")
+    old = get(".rw_named_sym", ns)
+    on.exit({unlockBinding(".rw_named_sym", ns); assign(".rw_named_sym", old, ns); lockBinding(".rw_named_sym", ns)})
+    unlockBinding(".rw_named_sym", ns)
+    assign(".rw_named_sym", c("1/mean(x)" = FALSE), ns)
+    expect_false(rw_model()$sym)
+    expect_false(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE))$sym)
+})
+
+test_that("rw_model() stores sym as given for user defined functions", {
     expect_false(rw_model(fun = inv_mean_edge)$sym)
     expect_false(rw_model(fun = inv_mean_edge, sym = FALSE)$sym)
     expect_true(rw_model(fun = inv_mean_edge, sym = TRUE)$sym)
@@ -98,13 +110,12 @@ test_that("rw_model() rejects invalid kernel with a message naming the argument"
 
 test_that("rw_model() rejects invalid sym and args with a message naming the argument", {
     msg = "`sym` must be set to either TRUE or FALSE"
-    for (fun in list("1/mean(x)", inv_mean_edge)) {
-        expect_error(rw_model(fun = fun, sym = NA), msg)
-        expect_error(rw_model(fun = fun, sym = "TRUE"), msg)
-        expect_error(rw_model(fun = fun, sym = c(TRUE, FALSE)), msg)
-        expect_error(rw_model(fun = fun, sym = 1), msg)
-        expect_error(rw_model(fun = fun, sym = NULL), msg)
+    expect_error(rw_model(fun = inv_mean_edge, sym = NA), msg)
+    expect_error(rw_model(fun = inv_mean_edge, sym = "TRUE"), msg)
+    expect_error(rw_model(fun = inv_mean_edge, sym = c(TRUE, FALSE)), msg)
+    expect_error(rw_model(fun = inv_mean_edge, sym = 1), msg)
 
+    for (fun in list("1/mean(x)", inv_mean_edge)) {
         expect_error(rw_model(fun = fun, args = 1), "`args` must be a list")
         expect_error(rw_model(fun = fun, args = "a"), "`args` must be a list")
         expect_error(rw_model(fun = fun, args = NULL), "`args` must be a list")
@@ -115,7 +126,7 @@ test_that("rw_model() rejects invalid sym and args with a message naming the arg
 })
 
 test_that("errors from rw_model() do not show the internal call", {
-    exprs = list(quote(rw_model(kernel = 5)), quote(rw_model(fun = 1)), quote(rw_model(fun = "foo")), quote(rw_model(sym = NA)),
+    exprs = list(quote(rw_model(kernel = 5)), quote(rw_model(fun = 1)), quote(rw_model(fun = "foo")), quote(rw_model(sym = TRUE)), quote(rw_model(fun = inv_mean_edge, sym = NA)),
                  quote(rw_model(args = 1)), quote(rw_model(args = list(a = 1))), quote(rw_model(fun = inv_mean_edge, kernel = 5)))
     for (expr in exprs) {
         err = tryCatch(eval(expr), error = function(e) e)
@@ -140,6 +151,9 @@ test_that("a modified samc_model is revalidated", {
     bad = m
     bad$sym = NA
     expect_error(samc:::.validate_rw_model(bad), "`sym` must be set to either TRUE or FALSE")
+    bad$sym = FALSE
+    expect_error(samc:::.validate_rw_model(bad), "`sym` must be TRUE for the named function \"1/mean\\(x\\)\"")
+    expect_error(samc(testlist[[1]]$res, testlist[[1]]$abs, model = bad), "`sym` must be TRUE for the named function")
 
     bad = m
     bad$fun = "x[2]"
@@ -207,9 +221,14 @@ test_that("RW lists are converted to the same samc_model as rw_model()", {
     expect_identical(m4$kernel, 4)
     expect_null(m4$dir)
 
-    # sym is kept as given, for named and user defined functions alike
+    # A named function takes sym from the lookup, whatever the list holds
+    expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE)), m)
     expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE)),
-                     rw_model(fun = "1/mean(x)", kernel = 8, sym = FALSE))
+                     samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE)))
+    expect_true(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE))$sym)
+    expect_identical(samc:::.validate_model(list(fun = "1/mean(x)", dir = 4, sym = FALSE), "direct"), rw_model(kernel = 4))
+    expect_error(samc:::.validate_model(list(fun = "1/mean(x)", dir = 8, sym = NA), "direct"), "`sym` must be set to either TRUE or FALSE")
+
     m_user = samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE))
     expect_identical(unclass(m_user)[c("name", "kernel", "sym")], list(name = "RW", kernel = 4, sym = TRUE))
 
@@ -302,10 +321,10 @@ test_that("a named fun gives identical samc objects from a list and from rw_mode
         expect_same_samc(a, b)
     }
 
-    # sym given as FALSE on both paths
-    a = samc(model_res, model_abs, model = rw_model("1/mean(x)", 8, sym = FALSE))
+    # sym in the list is not used for a named function
+    a = samc(model_res, model_abs, model = rw_model("1/mean(x)", 8))
     b = samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, sym = FALSE))
-    expect_false(a@model$sym)
+    expect_true(a@model$sym)
     expect_same_samc(a, b)
 
     # Raster inputs and the fidelity argument
@@ -327,7 +346,7 @@ test_that("a user defined fun gives identical samc objects from a list and from 
 
     res_r = terra::rast(model_res, crs = "local")
     abs_r = terra::rast(model_abs, crs = "local")
-    a = samc(res_r, abs_r, model = rw_model(kernel = 8, sym = TRUE))
+    a = samc(res_r, abs_r, model = rw_model(kernel = 8))
     b = samc(res_r, abs_r, model = list(name = "RW", fun = inv_mean, dir = 8, sym = TRUE))
     expect_identical(attr(b@model$fun, "samc_legacy_fun"), inv_mean)
     expect_equal(b$p_matrix, a$p_matrix, tolerance = 1e-12)
@@ -448,11 +467,10 @@ test_that("rw_model() works with the direct, iter, and conv methods", {
     ref4 = samc(res, abs, fid, model = list(fun = "1/mean(x)", dir = 4, sym = TRUE))
     expect_equal(mortality(conv4, init = init), mortality(ref4, init = init), tolerance = 1e-6)
 
-    # A sym given as FALSE is kept for conv, on both paths
+    # The sym of a list is not used for a named function
     conv_asym = samc(res, abs, fid, model = list(fun = "1/mean(x)", dir = 8, sym = FALSE), options = list(method = "conv", threads = 1))
-    expect_identical(conv_asym@model, rw_model(sym = FALSE))
-    conv_asym_obj = samc(res, abs, fid, model = rw_model(sym = FALSE), options = list(method = "conv", threads = 1))
-    expect_equal(mortality(conv_asym_obj, init = init), mortality(conv_asym, init = init), tolerance = 1e-12)
+    expect_identical(conv_asym@model, rw_model())
+    expect_equal(mortality(conv_asym, init = init, time = time), mortality(conv_list, init = init, time = time), tolerance = 1e-12)
 
     conv_msg = "Convolution currently only supports the '1/mean\\(x\\)' named function"
     expect_error(samc(res, abs, fid, model = list(fun = inv_mean, dir = 8, sym = TRUE), options = list(method = "conv")), conv_msg)

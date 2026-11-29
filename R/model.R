@@ -7,8 +7,10 @@
 methods::setOldClass(c("samc_model", "list"))
 
 
-# Named transition functions supported by the RW model
-.rw_funs = c("1/mean(x)")
+# Named transition functions supported by the RW model. The names are the
+# supported functions, and the values are whether each function is symmetric.
+.rw_named_sym = c("1/mean(x)" = TRUE)
+.rw_funs = names(.rw_named_sym)
 
 
 #' Random walk model
@@ -95,17 +97,23 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' \strong{Symmetry}
 #'
-#' \code{sym} declares whether the transition function gives the same value for
-#' both directions of each pair of neighboring cells. It is stored as given,
-#' for named and user defined functions alike. A user defined function is
+#' For a user defined function, \code{sym} declares whether the function gives
+#' the same value for both directions of each pair of neighboring cells. It is
+#' stored as given, and defaults to \code{FALSE}. A user defined function is
 #' called for both directions of every pair of neighboring cells, whatever the
-#' value of \code{sym}.
+#' value of \code{sym}. The symmetry of a named function is a fixed property of
+#' the function, so \code{sym} cannot be set when \code{fun} is a named
+#' function. The \code{sym} element of the model object holds the symmetry of
+#' the named function.
 #'
 #' \strong{List form}
 #'
 #' \code{samc()} also accepts the list form
 #' \code{model = list(fun = fun, dir = dir, sym = sym)}, where \code{dir} takes
 #' the values of \code{kernel}. The list may also contain \code{name = "RW"}.
+#' \code{sym} must be given, and it is used for a user defined function. For a
+#' named function, the \code{sym} of the list is ignored and the symmetry of the
+#' named function is used.
 #' \code{samc()} converts the list to a \code{samc_model} object, which is
 #' stored in the \code{model} slot of the \code{\link{samc-class}} object. For
 #' a named function, this is the same object as the equivalent
@@ -121,10 +129,10 @@ methods::setOldClass(c("samc_model", "list"))
 #' function as a string. Defaults to \code{"1/mean(x)"}.
 #' @param kernel The neighbors of each cell. Must be either \code{4} or
 #' \code{8}.
-#' @param sym A single \code{TRUE} or \code{FALSE} value. Whether \code{fun}
-#' gives the same value for both directions of each pair of neighboring cells.
-#' Defaults to \code{TRUE} for \code{fun = "1/mean(x)"} and \code{FALSE}
-#' otherwise.
+#' @param sym A single \code{TRUE} or \code{FALSE} value. Whether a user defined
+#' \code{fun} gives the same value for both directions of each pair of
+#' neighboring cells. Defaults to \code{FALSE}. Must not be given when
+#' \code{fun} is a named function.
 #' @param args A list passed unchanged to a user defined \code{fun}. Must be
 #' empty for named functions.
 #'
@@ -172,7 +180,16 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' @export
 
-rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(x)"), args = list()) {
+rw_model = function(fun = "1/mean(x)", kernel = 8, sym = NULL, args = list()) {
+    if (!is.function(fun) && .is_single_string(fun) && fun %in% .rw_funs) {
+        if (!is.null(sym))
+            stop("`sym` cannot be set when `fun` is a named function", call. = FALSE)
+
+        sym = .rw_named_sym[[fun]]
+    } else if (is.null(sym)) {
+        sym = FALSE
+    }
+
     .validate_rw_model(list(name = "RW", fun = fun, kernel = kernel, sym = sym, args = args))
 }
 
@@ -208,6 +225,9 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(
 
     if (!is.list(x$args))
         stop("`args` must be a list", call. = FALSE)
+
+    if (!is.function(x$fun) && !identical(x$sym, unname(.rw_named_sym[x$fun])))
+        stop(paste0("`sym` must be ", .rw_named_sym[[x$fun]], " for the named function \"", x$fun, "\""), call. = FALSE)
 
     if (!is.function(x$fun) && length(x$args) > 0)
         stop("`args` must be empty when `fun` is a named function", call. = FALSE)
@@ -252,7 +272,8 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(
 #'
 #' A `samc_model` object is revalidated. An RW model list, already validated
 #' by `.validate_rw()`, is converted with its `dir` as the `kernel`, its
-#' `sym` as given, and an empty `args`. A user defined `fun` of a list is
+#' `sym` as given for a user defined function and from the named function
+#' otherwise, and an empty `args`. A user defined `fun` of a list is
 #' wrapped with `.legacy_fun()`.
 #'
 #' @param x A `samc_model` object or a validated RW model list
@@ -264,5 +285,8 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = identical(fun, "1/mean(
     fun = x$fun
     if (is.function(fun)) fun = .legacy_fun(fun)
 
-    .validate_rw_model(list(name = "RW", fun = fun, kernel = x$dir, sym = x$sym, args = list()))
+    sym = x$sym
+    if (!is.function(fun) && .is_single_string(fun)) sym = .rw_named_sym[[fun]]
+
+    .validate_rw_model(list(name = "RW", fun = fun, kernel = x$dir, sym = sym, args = list()))
 }
