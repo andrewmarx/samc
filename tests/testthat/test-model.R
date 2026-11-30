@@ -18,30 +18,55 @@ test_that("rw_model() returns a validated samc_model", {
     expect_s3_class(m, "samc_model")
     expect_identical(class(m), c("samc_model", "list"))
     expect_true(methods::is(m, "list"))
-    expect_identical(unclass(m), list(name = "RW", fun = "1/mean(x)", kernel = 8, sym = TRUE, args = list()))
+    expect_identical(unclass(m), list(name = "RW", fun = "1/mean(x)", kernel = 8, args = list(), symmetric = TRUE))
     expect_null(m$dir)
 
     expect_identical(rw_model(kernel = 4)$kernel, 4)
     expect_identical(rw_model(kernel = 8L)$kernel, 8L)
 
     mf = rw_model(kernel = 4)
-    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, sym = TRUE, args = list()))
+    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, args = list(), symmetric = TRUE))
 
     # User defined functions are stored as given
     mu = rw_model(fun = inv_mean_edge, kernel = 4)
     expect_s3_class(mu, "samc_model")
-    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 4, sym = FALSE, args = list()))
+    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 4, args = list(), symmetric = FALSE))
 
     a = list(w = 1:4, base = 2)
-    mu = rw_model(fun = inv_mean_edge, kernel = 8, sym = TRUE, args = a)
-    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 8, sym = TRUE, args = a))
+    mu = rw_model(fun = inv_mean_edge, kernel = 8, args = a, symmetric = TRUE)
+    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 8, args = a, symmetric = TRUE))
 
     # A primitive with ... is accepted, and a user defined function is not wrapped
     expect_identical(rw_model(fun = max)$fun, max)
     expect_null(attr(rw_model(fun = inv_mean_edge)$fun, "samc_legacy_fun"))
+})
 
-    # rw_model() has no dir argument
-    expect_error(rw_model(dir = 8), "unused argument")
+test_that("args is the third positional argument of rw_model()", {
+    m = rw_model(inv_mean_edge, 8, list(a = 1))
+    expect_identical(m$args, list(a = 1))
+    expect_identical(m$kernel, 8)
+    expect_false(m$symmetric)
+})
+
+test_that("rw_model() requires the arguments after args to be named", {
+    expect_error(rw_model(inv_mean_edge, 8, list(), TRUE), "Arguments after `args` in `rw_model()` must be named: `symmetric`", fixed = TRUE)
+    expect_error(rw_model(inv_mean_edge, 8, list(), TRUE, TRUE), "must be named", fixed = TRUE)
+    expect_true(rw_model(inv_mean_edge, 8, list(), symmetric = TRUE)$symmetric)
+})
+
+test_that("rw_model() gives hints for the names of the list form", {
+    expect_error(rw_model(dir = 8), "`dir` is called `kernel` in `rw_model()`", fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, sym = TRUE), "`sym` is called `symmetric` in `rw_model()`", fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, dir = 8, sym = TRUE),
+                 "`dir` is called `kernel` in `rw_model()`; `sym` is called `symmetric` in `rw_model()`", fixed = TRUE)
+})
+
+test_that("rw_model() rejects unknown named arguments without partial matching", {
+    expect_error(rw_model(fun = inv_mean_edge, vectorised = TRUE), "Unknown argument in `rw_model()`: vectorised", fixed = TRUE)
+    expect_error(rw_model(foo = 1), "Unknown argument in `rw_model()`: foo", fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, foo = 1, vectorised = TRUE), "Unknown argument in `rw_model()`: foo, vectorised", fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, symm = TRUE), "Unknown argument in `rw_model()`: symm", fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, symmetri = TRUE), "Unknown argument in `rw_model()`: symmetri", fixed = TRUE)
 })
 
 test_that("a user defined fun must accept three arguments", {
@@ -71,15 +96,15 @@ test_that("a user defined fun must accept three arguments", {
     expect_error(samc(res, abs, model = m), msg, fixed = TRUE)
 })
 
-test_that("sym of a named function comes from the lookup and cannot be given", {
-    expect_true(rw_model(fun = "1/mean(x)")$sym)
-    expect_identical(rw_model(fun = "1/mean(x)")$sym, unname(samc:::.rw_named_sym["1/mean(x)"]))
+test_that("symmetric of a named function comes from the lookup and cannot be given", {
+    expect_true(rw_model(fun = "1/mean(x)")$symmetric)
+    expect_identical(rw_model(fun = "1/mean(x)")$symmetric, unname(samc:::.rw_named_sym["1/mean(x)"]))
     expect_identical(names(samc:::.rw_named_sym), samc:::.rw_funs)
 
-    msg = "`sym` cannot be set when `fun` is a named function"
-    expect_error(rw_model(fun = "1/mean(x)", sym = TRUE), msg)
-    expect_error(rw_model(fun = "1/mean(x)", sym = FALSE), msg)
-    expect_error(rw_model(sym = NA), msg)
+    msg = "`symmetric` cannot be set when `fun` is a named function"
+    expect_error(rw_model(fun = "1/mean(x)", symmetric = TRUE), msg)
+    expect_error(rw_model(fun = "1/mean(x)", symmetric = FALSE), msg)
+    expect_error(rw_model(symmetric = NA), msg)
 
     # The lookup drives the value for any named function
     ns = asNamespace("samc")
@@ -87,18 +112,18 @@ test_that("sym of a named function comes from the lookup and cannot be given", {
     on.exit({unlockBinding(".rw_named_sym", ns); assign(".rw_named_sym", old, ns); lockBinding(".rw_named_sym", ns)})
     unlockBinding(".rw_named_sym", ns)
     assign(".rw_named_sym", c("1/mean(x)" = FALSE), ns)
-    expect_false(rw_model()$sym)
-    expect_false(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE))$sym)
+    expect_false(rw_model()$symmetric)
+    expect_false(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE))$symmetric)
 })
 
-test_that("rw_model() stores sym as given for user defined functions", {
-    expect_false(rw_model(fun = inv_mean_edge)$sym)
-    expect_false(rw_model(fun = inv_mean_edge, sym = FALSE)$sym)
-    expect_true(rw_model(fun = inv_mean_edge, sym = TRUE)$sym)
+test_that("rw_model() stores symmetric as given for user defined functions", {
+    expect_false(rw_model(fun = inv_mean_edge)$symmetric)
+    expect_false(rw_model(fun = inv_mean_edge, symmetric = FALSE)$symmetric)
+    expect_true(rw_model(fun = inv_mean_edge, symmetric = TRUE)$symmetric)
 
     # A list keeps sym as given for user defined functions
-    expect_false(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = FALSE))$sym)
-    expect_true(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE))$sym)
+    expect_false(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = FALSE))$symmetric)
+    expect_true(samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE))$symmetric)
 })
 
 test_that("rw_model() rejects invalid fun with a message naming the argument", {
@@ -135,12 +160,12 @@ test_that("rw_model() rejects invalid kernel with a message naming the argument"
     expect_error(rw_model(fun = inv_mean_edge, kernel = matrix(1, 3, 3)), msg)
 })
 
-test_that("rw_model() rejects invalid sym and args with a message naming the argument", {
-    msg = "`sym` must be set to either TRUE or FALSE"
-    expect_error(rw_model(fun = inv_mean_edge, sym = NA), msg)
-    expect_error(rw_model(fun = inv_mean_edge, sym = "TRUE"), msg)
-    expect_error(rw_model(fun = inv_mean_edge, sym = c(TRUE, FALSE)), msg)
-    expect_error(rw_model(fun = inv_mean_edge, sym = 1), msg)
+test_that("rw_model() rejects invalid symmetric and args with a message naming the argument", {
+    msg = "`symmetric` must be set to either TRUE or FALSE"
+    expect_error(rw_model(fun = inv_mean_edge, symmetric = NA), msg)
+    expect_error(rw_model(fun = inv_mean_edge, symmetric = "TRUE"), msg)
+    expect_error(rw_model(fun = inv_mean_edge, symmetric = c(TRUE, FALSE)), msg)
+    expect_error(rw_model(fun = inv_mean_edge, symmetric = 1), msg)
 
     for (fun in list("1/mean(x)", inv_mean_edge)) {
         expect_error(rw_model(fun = fun, args = 1), "`args` must be a list")
@@ -153,7 +178,9 @@ test_that("rw_model() rejects invalid sym and args with a message naming the arg
 })
 
 test_that("errors from rw_model() do not show the internal call", {
-    exprs = list(quote(rw_model(kernel = 5)), quote(rw_model(fun = 1)), quote(rw_model(fun = "foo")), quote(rw_model(sym = TRUE)), quote(rw_model(fun = inv_mean_edge, sym = NA)),
+    exprs = list(quote(rw_model(kernel = 5)), quote(rw_model(fun = 1)), quote(rw_model(fun = "foo")), quote(rw_model(symmetric = TRUE)),
+                 quote(rw_model(fun = inv_mean_edge, symmetric = NA)), quote(rw_model(dir = 8)), quote(rw_model(sym = TRUE)),
+                 quote(rw_model(foo = 1)), quote(rw_model(inv_mean_edge, 8, list(), TRUE)), quote(rw_model(symm = TRUE)),
                  quote(rw_model(args = 1)), quote(rw_model(args = list(a = 1))), quote(rw_model(fun = inv_mean_edge, kernel = 5)))
     for (expr in exprs) {
         err = tryCatch(eval(expr), error = function(e) e)
@@ -169,18 +196,18 @@ test_that("a modified samc_model is revalidated", {
     expect_identical(samc:::.validate_rw_model(m), m)
 
     # Fields are returned in a fixed order
-    expect_identical(samc:::.validate_rw_model(list(args = list(), sym = TRUE, kernel = 8, fun = "1/mean(x)", name = "RW")), m)
+    expect_identical(samc:::.validate_rw_model(list(args = list(), symmetric = TRUE, kernel = 8, fun = "1/mean(x)", name = "RW")), m)
 
     bad = m
     bad$kernel = 5
     expect_error(samc:::.validate_rw_model(bad), "`kernel` must be set to either 4 or 8")
 
     bad = m
-    bad$sym = NA
-    expect_error(samc:::.validate_rw_model(bad), "`sym` must be set to either TRUE or FALSE")
-    bad$sym = FALSE
-    expect_error(samc:::.validate_rw_model(bad), "`sym` must be TRUE for the named function \"1/mean\\(x\\)\"")
-    expect_error(samc(testlist[[1]]$res, testlist[[1]]$abs, model = bad), "`sym` must be TRUE for the named function")
+    bad$symmetric = NA
+    expect_error(samc:::.validate_rw_model(bad), "`symmetric` must be set to either TRUE or FALSE")
+    bad$symmetric = FALSE
+    expect_error(samc:::.validate_rw_model(bad), "`symmetric` must be TRUE for the named function \"1/mean\\(x\\)\"")
+    expect_error(samc(testlist[[1]]$res, testlist[[1]]$abs, model = bad), "`symmetric` must be TRUE for the named function")
 
     bad = m
     bad$fun = "x[2]"
@@ -191,8 +218,8 @@ test_that("a modified samc_model is revalidated", {
     expect_error(samc:::.validate_rw_model(bad), "`name` must be \"RW\" for a random walk model")
 
     bad = m
-    bad$sym = NULL
-    expect_error(samc:::.validate_rw_model(bad), "Missing argument in model: sym")
+    bad$symmetric = NULL
+    expect_error(samc:::.validate_rw_model(bad), "Missing argument in model: symmetric")
 
     bad = m
     bad$kernel = NULL
@@ -217,8 +244,8 @@ test_that("a modified samc_model is revalidated", {
     expect_error(samc:::.validate_rw_model(bad), "Unknown argument in model: dir, foo")
 
     # Missing arguments are reported before invalid values, unknown arguments after
-    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8)), "Missing argument in model: sym, args")
-    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8, sym = TRUE, args = list(), dir = 8)),
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8)), "Missing argument in model: args, symmetric")
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8, args = list(), symmetric = TRUE, dir = 8)),
                  "`fun` must be a function")
 })
 
@@ -252,12 +279,12 @@ test_that("RW lists are converted to the same samc_model as rw_model()", {
     expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE)), m)
     expect_identical(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE)),
                      samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = TRUE)))
-    expect_true(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE))$sym)
+    expect_true(samc:::.as_samc_model(list(fun = "1/mean(x)", dir = 8, sym = FALSE))$symmetric)
     expect_identical(samc:::.validate_model(list(fun = "1/mean(x)", dir = 4), "direct"), rw_model(kernel = 4))
     expect_error(samc:::.validate_model(list(fun = "1/mean(x)", dir = 8, sym = NA), "direct"), "`sym` must be set to either TRUE or FALSE")
 
     m_user = samc:::.as_samc_model(list(fun = inv_mean, dir = 4, sym = TRUE))
-    expect_identical(unclass(m_user)[c("name", "kernel", "sym")], list(name = "RW", kernel = 4, sym = TRUE))
+    expect_identical(unclass(m_user)[c("name", "kernel", "symmetric")], list(name = "RW", kernel = 4, symmetric = TRUE))
 
     # The user function of a list is stored in a wrapper that keeps the original
     expect_identical(attr(samc:::.as_samc_model(list(fun = inv_mean, dir = 8, sym = FALSE))$fun, "samc_legacy_fun"), inv_mean)
@@ -279,11 +306,24 @@ test_that(".validate_model() returns a samc_model for RW and a list for CRW and 
     expect_identical(samc:::.model_dir(ssf), 4)
 })
 
+test_that(".model_sym() reads symmetric of a samc_model and sym of a list", {
+    expect_true(samc:::.model_sym(rw_model()))
+    expect_false(samc:::.model_sym(rw_model(fun = inv_mean_edge)))
+    expect_true(samc:::.model_sym(rw_model(fun = inv_mean_edge, symmetric = TRUE)))
+
+    crw = samc:::.validate_model(list(name = "CRW", fun = inv_mean, dir = 8, sym = TRUE, dist = "vonMises", kappa = 1), "direct")
+    ssf = samc:::.validate_model(list(name = "SSF", fun = inv_mean, dir = 4, sym = FALSE, ssc = 1), "direct")
+    expect_true(samc:::.model_sym(crw))
+    expect_false(samc:::.model_sym(ssf))
+})
+
 test_that("RW lists keep the list argument names in their messages", {
     expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, args = list())),
                  "Unknown argument in model: args$")
     expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, kernel = 8)),
                  "Unknown argument in model: kernel$")
+    expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, symmetric = TRUE)),
+                 "Unknown argument in model: symmetric$")
     expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", kernel = 8)),
                  "Missing argument in model: dir$")
     expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 5)),
@@ -300,8 +340,8 @@ test_that("a modified samc_model is revalidated by samc()", {
     expect_error(samc(model_res, model_abs, model = m), "`kernel` must be set to either 4 or 8")
 
     m = rw_model()
-    m$sym = NA
-    expect_error(samc(model_res, model_abs, model = m), "`sym` must be set to either TRUE or FALSE")
+    m$symmetric = NA
+    expect_error(samc(model_res, model_abs, model = m), "`symmetric` must be set to either TRUE or FALSE")
 
     m = rw_model()
     m$fun = "x[2]"
@@ -351,7 +391,7 @@ test_that("a named fun gives identical samc objects from a list and from rw_mode
     # sym in the list is not used for a named function
     a = samc(model_res, model_abs, model = rw_model("1/mean(x)", 8))
     b = samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8))
-    expect_true(a@model$sym)
+    expect_true(a@model$symmetric)
     expect_same_samc(a, b)
 
     # Raster inputs and the fidelity argument
@@ -389,7 +429,7 @@ test_that("a user defined 1/mean gives the same P matrix as the named function a
         listed = samc(model_res, model_abs, model = list(fun = inv_mean, dir = k, sym = TRUE))
 
         expect_identical(user@model$fun, inv_mean_edge)
-        expect_false(user@model$sym)
+        expect_false(user@model$symmetric)
         expect_identical(attr(listed@model$fun, "samc_legacy_fun"), inv_mean)
 
         expect_equal(user$p_matrix, named$p_matrix, tolerance = 1e-12)
@@ -398,7 +438,7 @@ test_that("a user defined 1/mean gives the same P matrix as the named function a
 
         # SpatRaster input
         named_r = samc(res_r, abs_r, model = rw_model(kernel = k))
-        user_r = samc(res_r, abs_r, model = rw_model(fun = inv_mean_edge, kernel = k, sym = TRUE))
+        user_r = samc(res_r, abs_r, model = rw_model(fun = inv_mean_edge, kernel = k, symmetric = TRUE))
         expect_equal(user_r$p_matrix, named_r$p_matrix, tolerance = 1e-12)
         expect_equal(user_r$p_matrix, user$p_matrix, tolerance = 1e-12)
     }
@@ -459,7 +499,7 @@ test_that("the value returned by a user defined function is the transition value
         q[s, ] = (1 - 0.05) * t / sum(t)
     }
 
-    samc_obj = samc(m, abs, model = rw_model(fun = const, kernel = 8, sym = TRUE))
+    samc_obj = samc(m, abs, model = rw_model(fun = const, kernel = 8, symmetric = TRUE))
     expect_equal(unname(as.matrix(samc_obj$q_matrix)), q, tolerance = 1e-12)
 
     # The list form function(x) 1 is divided by the distance, so its Q matrix differs
@@ -502,11 +542,11 @@ test_that("rw_model() works with the direct, iter, and conv methods", {
     conv_msg = "Convolution currently only supports the '1/mean\\(x\\)' named function"
     expect_error(samc(res, abs, fid, model = list(fun = inv_mean, dir = 8, sym = TRUE), options = list(method = "conv")), conv_msg)
     expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean_edge), options = list(method = "conv")), conv_msg)
-    expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, kernel = 4, sym = TRUE), options = list(method = "conv")),
+    expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, kernel = 4, symmetric = TRUE), options = list(method = "conv")),
                  conv_msg)
 
     # A user defined function works with the iter method
-    user_iter = samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, sym = TRUE), options = list(method = "iter"))
+    user_iter = samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, symmetric = TRUE), options = list(method = "iter"))
     expect_equal(mortality(user_iter, init = init), mortality(ref, init = init), tolerance = 1e-6)
 })
 
@@ -742,25 +782,25 @@ test_that("CRW and SSF lists accept function(x) and wrap it", {
 test_that("sym is optional in RW lists", {
     # Named function: sym comes from the lookup
     m = samc:::.validate_model(list(fun = "1/mean(x)", dir = 8), "direct")
-    expect_true(m$sym)
+    expect_true(m$symmetric)
     expect_identical(m, rw_model())
     expect_identical(samc:::.validate_model(list(name = "RW", fun = "1/mean(x)", dir = 4), "direct"), rw_model(kernel = 4))
 
     # User defined function: sym defaults to FALSE
     mu = samc:::.validate_model(list(fun = inv_mean, dir = 4), "direct")
-    expect_false(mu$sym)
-    expect_identical(mu$sym, samc:::.validate_model(list(fun = inv_mean, dir = 4, sym = FALSE), "direct")$sym)
+    expect_false(mu$symmetric)
+    expect_identical(mu$symmetric, samc:::.validate_model(list(fun = inv_mean, dir = 4, sym = FALSE), "direct")$symmetric)
 
     res = testlist[[1]]$res
     abs = testlist[[1]]$abs
     a = samc(res, abs, model = list(fun = inv_mean, dir = 8))
     b = samc(res, abs, model = list(fun = inv_mean, dir = 8, sym = FALSE))
-    expect_false(a@model$sym)
+    expect_false(a@model$symmetric)
     expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
 
     a = samc(res, abs, model = list(fun = "1/mean(x)", dir = 8))
     b = samc(res, abs, model = list(fun = "1/mean(x)", dir = 8))
-    expect_true(a@model$sym)
+    expect_true(a@model$symmetric)
     expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
 
     # A supplied sym is still validated
@@ -797,7 +837,7 @@ test_that("a model list with sym and a named function gives a warning", {
     suppressWarnings(rw_sym <- samc(res_r, abs_r, model = c(rw, list(sym = FALSE))))
     expect_identical(rw_sym@model, samc(res_r, abs_r, model = rw)@model)
     expect_identical(rw_sym@model, samc(res_r, abs_r, model = rw_model())@model)
-    expect_true(rw_sym@model$sym)
+    expect_true(rw_sym@model$symmetric)
 
     # The warning is given once per call
     expect_warning(samc(res_r, abs_r, model = c(rw, list(sym = TRUE))), sym_msg, fixed = TRUE)
@@ -823,7 +863,7 @@ test_that("a samc_model object does not give the sym warning", {
     abs_r = terra::rast(testlist[[1]]$abs, crs = "local")
 
     expect_false(sym_warned(samc(res_r, abs_r, model = rw_model())))
-    expect_false(sym_warned(samc(res_r, abs_r, model = rw_model(fun = inv_mean_edge, sym = TRUE))))
+    expect_false(sym_warned(samc(res_r, abs_r, model = rw_model(fun = inv_mean_edge, symmetric = TRUE))))
 })
 
 # Global lonlat raster with 3 rows and 4 columns, so that edges cross the date line

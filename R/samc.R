@@ -42,8 +42,9 @@ NULL
 #' taking a single vector \code{x} as input. \code{x[1]} contains the value for node \emph{i} and
 #' \code{x[2]} contains the value for node \emph{j} from the \code{data} input to \code{samc()}.
 #' \code{dir} determines which neighboring nodes are used and must be either \code{4} or \code{8}.
-#' For random walk models, \code{dir} is the \code{kernel} of \code{\link{rw_model}()}, and the
-#' list is converted to the same model object as the equivalent \code{\link{rw_model}()} call.
+#' For random walk models, \code{dir} is the \code{kernel} and \code{sym} is the \code{symmetric} of
+#' \code{\link{rw_model}()}, and the list is converted to the same model object as the equivalent
+#' \code{\link{rw_model}()} call.
 #' \code{sym} is an optimization to reduce redundant work for when a user defined \code{fun} is commutative.
 #' It must be either \code{TRUE} or \code{FALSE}, and it defaults to \code{FALSE} when omitted for all model types.
 #' It applies only to user defined functions. The symmetry of a named function is fixed, and giving \code{sym}
@@ -174,7 +175,7 @@ setMethod(
         model = .validate_model(model, options$method)
 
         directions = .model_dir(model)
-        symm = model$sym
+        symm = .model_sym(model)
 
         # Make sure the input data all aligns
         check(c(data, fidelity, absorption))

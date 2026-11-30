@@ -27,6 +27,17 @@
     if (inherits(model, "samc_model")) model$kernel else model$dir
 }
 
+#' Symmetry of a model
+#'
+#' Whether the transition function is symmetric: the `symmetric` of a
+#' `samc_model` object, or the `sym` of a model list.
+#'
+#' @param model A `samc_model` object or a model list
+#' @noRd
+.model_sym = function(model) {
+    if (inherits(model, "samc_model")) model$symmetric else model$sym
+}
+
 #' Test whether a samc object uses the correlated random walk (CRW) model
 #'
 #' @param samc samc model
