@@ -798,3 +798,132 @@ test_that("a samc_model object does not give the sym warning", {
     expect_false(sym_warned(samc(res_r, abs_r, model = rw_model())))
     expect_false(sym_warned(samc(res_r, abs_r, model = rw_model(fun = inv_mean_edge, sym = TRUE))))
 })
+
+# Global lonlat raster with 3 rows and 4 columns, so that edges cross the date line
+lonlat_edge_r = function() {
+    r = terra::rast(nrows = 3, ncols = 4, xmin = -180, xmax = 180, ymin = -90, ymax = 90, crs = "EPSG:4326")
+    terra::values(r) = seq_len(12)
+    r
+}
+
+test_that("edge elements on a global lonlat raster use meters, weight 1, and wrapped cells", {
+    r = lonlat_edge_r()
+    nr = terra::nrow(r)
+    nc = terra::ncol(r)
+
+    for (k in c(4, 8)) {
+        rec = new_recording()
+        samc:::.tr_vals(r, recorder, k, args = list(env = rec))
+        edges = edge_table(rec)
+        expect_equal(nrow(edges), nr * nc * k)
+
+        row = (edges$from_cell - 1) %/% nc + 1
+        col = (edges$from_cell - 1) %% nc + 1
+        to_row = row + edges$row_offset
+        to_col = (col + edges$col_offset - 1) %% nc + 1 # wraps at the date line
+        on_map = to_row >= 1 & to_row <= nr
+        expected_to = ifelse(on_map, (to_row - 1) * nc + to_col, NA)
+        expect_identical(edges$to_cell, expected_to)
+
+        # Edges across the date line go to the wrapped cell of the same row
+        crossing = on_map & (col + edges$col_offset < 1 | col + edges$col_offset > nc)
+        expect_true(any(crossing))
+        expect_true(all(edges$to_cell[crossing] %in% c(1, 4, 5, 8, 9, 12)))
+
+        expect_identical(edges$weight, rep(1, nrow(edges)))
+
+        # Distance is the geodesic distance between cell centers in meters
+        ok = on_map
+        from_xy = terra::xyFromCell(r, edges$from_cell[ok])
+        to_xy = terra::xyFromCell(r, edges$to_cell[ok])
+        expected_d = terra::distance(from_xy, to_xy, lonlat = TRUE, pairwise = TRUE)
+        expect_equal(edges$distance[ok], expected_d, tolerance = 1e-6)
+
+        # The distance of the same offset differs between latitudes
+        east = edges$col_offset == 1 & edges$row_offset == 0
+        expect_gt(length(unique(round(edges$distance[east]))), 1)
+        expect_equal(edges$distance[east & row == 2], rep(edges$distance[east & row == 2][1], nc))
+    }
+})
+
+test_that("an edge form function gives the same P matrix as the named function with NA cells and lonlat input", {
+    # Planar raster with NA cells
+    m = matrix(c(1, 2, NA, 4, 5, 6, 7, 8, 9, NA, 11, 12), nrow = 3, byrow = TRUE)
+    abs = matrix(0.05, 3, 4)
+    abs[is.na(m)] = NA
+    na_cells = which(is.na(as.vector(t(m))))
+
+    # Global lonlat raster with NA cells
+    r = terra::rast(nrows = 4, ncols = 8, xmin = -180, xmax = 180, ymin = -90, ymax = 90, crs = "EPSG:4326")
+    terra::values(r) = 1 + (seq_len(32) %% 5)
+    r[c(1, 8, 12, 20)] = NA
+    r_abs = r * 0 + 0.05
+
+    for (k in c(4, 8)) {
+        named = samc(m, abs, model = rw_model(kernel = k))
+        user = samc(m, abs, model = rw_model(fun = inv_mean_edge, kernel = k))
+        expect_equal(user$p_matrix, named$p_matrix, tolerance = 1e-12)
+        expect_equal(nrow(user$p_matrix), sum(!is.na(m)) + 1)
+
+        # NA cells have no state
+        expect_equal(user@nodes, sum(!is.na(m)))
+
+        named_r = samc(r, r_abs, model = rw_model(kernel = k))
+        user_r = samc(r, r_abs, model = rw_model(fun = inv_mean_edge, kernel = k))
+        expect_equal(user_r$p_matrix, named_r$p_matrix, tolerance = 1e-12)
+        expect_equal(nrow(user_r$p_matrix), sum(!is.na(terra::values(r))) + 1)
+
+        # Edge values from or to NA cells are NA even though the function returns a value
+        tr = samc:::.tr_vals(terra::rast(m, crs = "local"), function(edge, layers, args) 1, k)
+        from_na = rep(is.na(as.vector(t(m))), each = k)
+        expect_true(all(is.na(tr[from_na])))
+        expect_identical(is.na(tr), is.na(samc:::.tr_vals(terra::rast(m, crs = "local"), "1/mean(x)", k)))
+    }
+})
+
+test_that("the P matrix of an edge form function follows the documented construction", {
+    nr = 2
+    nc = 3
+    n = nr * nc
+    abs = matrix(c(0.1, 0.2, 0.05, 0.3, 0.1, 0.15), nr, nc, byrow = TRUE)
+    fid = matrix(c(0.05, 0.1, 0.2, 0.0, 0.25, 0.1), nr, nc, byrow = TRUE)
+    m = matrix(1, nr, nc)
+
+    # Asymmetric rule using the to cell, the offsets, and the kernel index
+    rule = function(edge, layers, args) {
+        edge$to_cell + 2 * edge$col_offset + edge$kernel_index / 10 + 5
+    }
+
+    for (k in c(4, 8)) {
+        steps = if (k == 4) {
+            data.frame(dr = c(-1, 0, 0, 1), dc = c(0, -1, 1, 0))
+        } else {
+            data.frame(dr = c(-1, -1, -1, 0, 0, 1, 1, 1), dc = c(-1, 0, 1, -1, 1, -1, 0, 1))
+        }
+
+        # Transition values by hand, from the documented edge elements
+        expected = matrix(0, n + 1, n + 1)
+        for (from in seq_len(n)) {
+            row = (from - 1) %/% nc + 1
+            col = (from - 1) %% nc + 1
+            tr = numeric(n)
+            for (s in seq_len(nrow(steps))) {
+                r2 = row + steps$dr[s]
+                c2 = col + steps$dc[s]
+                if (r2 < 1 || r2 > nr || c2 < 1 || c2 > nc) next
+                to = (r2 - 1) * nc + c2
+                kernel_index = 2 + steps$dr[s] + 3 * (1 + steps$dc[s])
+                tr[to] = to + 2 * steps$dc[s] + kernel_index / 10 + 5
+            }
+            a = abs[row, col]
+            f = fid[row, col]
+            expected[from, ] = c((1 - a - f) * tr / sum(tr), a)
+            expected[from, from] = f
+        }
+        expected[n + 1, n + 1] = 1
+
+        obj = samc(m, abs, fid, model = rw_model(fun = rule, kernel = k))
+        expect_equal(unname(as.matrix(obj$p_matrix)), expected, tolerance = 1e-12)
+        expect_equal(unname(rowSums(as.matrix(obj$p_matrix))), rep(1, n + 1), tolerance = 1e-12)
+    }
+})
