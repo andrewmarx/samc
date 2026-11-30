@@ -18,23 +18,24 @@ test_that("rw_model() returns a validated samc_model", {
     expect_s3_class(m, "samc_model")
     expect_identical(class(m), c("samc_model", "list"))
     expect_true(methods::is(m, "list"))
-    expect_identical(unclass(m), list(name = "RW", fun = "1/mean(x)", kernel = 8, args = list(), symmetric = TRUE))
+    expect_identical(unclass(m), list(name = "RW", fun = "1/mean(x)", kernel = 8, args = list(), symmetric = TRUE, vectorized = FALSE))
     expect_null(m$dir)
 
     expect_identical(rw_model(kernel = 4)$kernel, 4)
     expect_identical(rw_model(kernel = 8L)$kernel, 8L)
 
     mf = rw_model(kernel = 4)
-    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, args = list(), symmetric = TRUE))
+    expect_identical(unclass(mf), list(name = "RW", fun = "1/mean(x)", kernel = 4, args = list(), symmetric = TRUE, vectorized = FALSE))
 
     # User defined functions are stored as given
     mu = rw_model(fun = inv_mean_edge, kernel = 4)
     expect_s3_class(mu, "samc_model")
-    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 4, args = list(), symmetric = FALSE))
+    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 4, args = list(), symmetric = FALSE,
+                                       vectorized = FALSE))
 
     a = list(w = 1:4, base = 2)
     mu = rw_model(fun = inv_mean_edge, kernel = 8, args = a, symmetric = TRUE)
-    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 8, args = a, symmetric = TRUE))
+    expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 8, args = a, symmetric = TRUE, vectorized = FALSE))
 
     # A primitive with ... is accepted, and a user defined function is not wrapped
     expect_identical(rw_model(fun = max)$fun, max)
@@ -49,7 +50,8 @@ test_that("args is the third positional argument of rw_model()", {
 })
 
 test_that("rw_model() requires the arguments after args to be named", {
-    expect_error(rw_model(inv_mean_edge, 8, list(), TRUE), "Arguments after `args` in `rw_model()` must be named: `symmetric`", fixed = TRUE)
+    expect_error(rw_model(inv_mean_edge, 8, list(), TRUE), "Arguments after `args` in `rw_model()` must be named: `symmetric`, `vectorized`",
+                 fixed = TRUE)
     expect_error(rw_model(inv_mean_edge, 8, list(), TRUE, TRUE), "must be named", fixed = TRUE)
     expect_true(rw_model(inv_mean_edge, 8, list(), symmetric = TRUE)$symmetric)
 })
@@ -181,7 +183,9 @@ test_that("errors from rw_model() do not show the internal call", {
     exprs = list(quote(rw_model(kernel = 5)), quote(rw_model(fun = 1)), quote(rw_model(fun = "foo")), quote(rw_model(symmetric = TRUE)),
                  quote(rw_model(fun = inv_mean_edge, symmetric = NA)), quote(rw_model(dir = 8)), quote(rw_model(sym = TRUE)),
                  quote(rw_model(foo = 1)), quote(rw_model(inv_mean_edge, 8, list(), TRUE)), quote(rw_model(symm = TRUE)),
-                 quote(rw_model(args = 1)), quote(rw_model(args = list(a = 1))), quote(rw_model(fun = inv_mean_edge, kernel = 5)))
+                 quote(rw_model(args = 1)), quote(rw_model(args = list(a = 1))), quote(rw_model(fun = inv_mean_edge, kernel = 5)),
+                 quote(rw_model(fun = inv_mean_edge, vectorized = NA)), quote(rw_model(vectorized = TRUE)),
+                 quote(rw_model(inv_mean_edge, 8, list(), TRUE, TRUE)), quote(rw_model(fun = inv_mean_edge, vec = TRUE)))
     for (expr in exprs) {
         err = tryCatch(eval(expr), error = function(e) e)
         expect_s3_class(err, "error")
@@ -196,7 +200,8 @@ test_that("a modified samc_model is revalidated", {
     expect_identical(samc:::.validate_rw_model(m), m)
 
     # Fields are returned in a fixed order
-    expect_identical(samc:::.validate_rw_model(list(args = list(), symmetric = TRUE, kernel = 8, fun = "1/mean(x)", name = "RW")), m)
+    expect_identical(samc:::.validate_rw_model(list(vectorized = FALSE, args = list(), symmetric = TRUE, kernel = 8, fun = "1/mean(x)",
+                                                     name = "RW")), m)
 
     bad = m
     bad$kernel = 5
@@ -244,8 +249,8 @@ test_that("a modified samc_model is revalidated", {
     expect_error(samc:::.validate_rw_model(bad), "Unknown argument in model: dir, foo")
 
     # Missing arguments are reported before invalid values, unknown arguments after
-    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8)), "Missing argument in model: args, symmetric")
-    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8, args = list(), symmetric = TRUE, dir = 8)),
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8)), "Missing argument in model: args, symmetric, vectorized$")
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = 1, kernel = 8, args = list(), symmetric = TRUE, vectorized = FALSE, dir = 8)),
                  "`fun` must be a function")
 })
 
@@ -993,4 +998,472 @@ test_that("the P matrix of an edge form function follows the documented construc
         expect_equal(unname(as.matrix(obj$p_matrix)), expected, tolerance = 1e-12)
         expect_equal(unname(rowSums(as.matrix(obj$p_matrix))), rep(1, n + 1), tolerance = 1e-12)
     }
+})
+
+
+# Vectorized user defined functions
+
+# An asymmetric function that uses from_cell (and not to_cell), the offsets, kernel_index (with a 3x3 matrix in
+# args), weight, and distance. It is elementwise, so it works for one edge and for many edges at once.
+asym_args = list(km = matrix(c(1.5, 2, 2.5, 3, 0, 3.5, 4, 4.5, 5), 3, 3))
+asym_edge = function(edge, layers, args) {
+    res = layers[[1]]
+    args$km[edge$kernel_index] * (res[edge$from_cell] + 0.5 * edge$row_offset + 0.25 * edge$col_offset + 3) /
+        (edge$weight * edge$distance)
+}
+
+# A projected raster with NA cells, and a global lonlat raster with NA cells
+vec_proj_r = function() {
+    m = matrix((seq_len(35) * 7) %% 11 + 1, nrow = 7, byrow = TRUE)
+    m[c(3, 9, 17, 30)] = NA
+    terra::rast(m, crs = "local")
+}
+vec_lonlat_r = function() {
+    r = terra::rast(nrows = 4, ncols = 8, xmin = -180, xmax = 180, ymin = -90, ymax = 90, crs = "EPSG:4326")
+    terra::values(r) = 1 + (seq_len(32) %% 5)
+    r[c(1, 8, 12, 20)] = NA
+    r
+}
+
+test_that("rw_model() validates vectorized", {
+    fields = c("name", "fun", "kernel", "args", "symmetric", "vectorized")
+
+    msg = "`vectorized` must be set to either TRUE or FALSE"
+    for (v in list(NA, "TRUE", c(TRUE, FALSE), 1, NULL, logical(0))) {
+        expect_error(rw_model(fun = inv_mean_edge, vectorized = v), msg, fixed = TRUE)
+        expect_error(rw_model(vectorized = v), msg, fixed = TRUE)
+    }
+
+    named_msg = "`vectorized` must be FALSE when `fun` is a named function"
+    expect_error(rw_model(vectorized = TRUE), named_msg, fixed = TRUE)
+    expect_error(rw_model(fun = "1/mean(x)", kernel = 4, vectorized = TRUE), named_msg, fixed = TRUE)
+    expect_identical(rw_model(vectorized = FALSE), rw_model())
+    expect_false(rw_model()$vectorized)
+    expect_false(rw_model(fun = inv_mean_edge)$vectorized)
+
+    # The fields of the object, in order
+    mv = rw_model(inv_mean_edge, 4, list(a = 1), symmetric = TRUE, vectorized = TRUE)
+    expect_identical(names(mv), fields)
+    expect_identical(unclass(mv), list(name = "RW", fun = inv_mean_edge, kernel = 4, args = list(a = 1), symmetric = TRUE, vectorized = TRUE))
+    expect_identical(names(rw_model()), fields)
+    expect_identical(samc:::.validate_rw_model(rev(unclass(mv))), mv)
+
+    # Named-only, and not partially matched
+    expect_error(rw_model(inv_mean_edge, 8, list(), TRUE, TRUE), "Arguments after `args` in `rw_model()` must be named: `symmetric`, `vectorized`",
+                 fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, vec = TRUE), "Unknown argument in `rw_model()`: vec", fixed = TRUE)
+    expect_error(rw_model(fun = inv_mean_edge, vectorize = TRUE), "Unknown argument in `rw_model()`: vectorize", fixed = TRUE)
+
+    # Lists are converted with vectorized = FALSE, and have no vectorized argument
+    expect_false(samc:::.validate_model(list(fun = inv_mean, dir = 8), "direct")$vectorized)
+    expect_false(samc:::.validate_model(list(fun = "1/mean(x)", dir = 8), "direct")$vectorized)
+    expect_false(samc:::.as_samc_model(list(fun = inv_mean, dir = 8, sym = TRUE))$vectorized)
+    expect_identical(names(samc:::.validate_model(list(fun = inv_mean, dir = 8), "direct")), fields)
+    expect_error(samc(model_res, model_abs, model = list(fun = inv_mean, dir = 8, vectorized = TRUE)), "Unknown argument in model: vectorized$")
+    expect_error(samc(model_res, model_abs, model = list(fun = "1/mean(x)", dir = 8, vectorized = FALSE)), "Unknown argument in model: vectorized$")
+
+    # Modified objects are revalidated, also by samc()
+    m = rw_model(fun = inv_mean_edge)
+    m$vectorized = NULL
+    expect_error(samc:::.validate_rw_model(m), "Missing argument in model: vectorized$")
+    expect_error(samc(model_res, model_abs, model = m), "Missing argument in model: vectorized$")
+
+    m = rw_model(fun = inv_mean_edge)
+    m$vectorized = NA
+    expect_error(samc(model_res, model_abs, model = m), msg, fixed = TRUE)
+
+    m = rw_model()
+    m$vectorized = TRUE
+    expect_error(samc:::.validate_rw_model(m), named_msg, fixed = TRUE)
+    expect_error(samc(model_res, model_abs, model = m), named_msg, fixed = TRUE)
+
+    legacy_msg = "`vectorized` must be FALSE when `fun` is a function(x) from a model list"
+    m = samc:::.validate_model(list(fun = inv_mean, dir = 8), "direct")
+    m$vectorized = TRUE
+    expect_error(samc:::.validate_rw_model(m), legacy_msg, fixed = TRUE)
+    expect_error(samc(model_res, model_abs, model = m), legacy_msg, fixed = TRUE)
+    expect_error(rw_model(fun = samc:::.legacy_fun(inv_mean), vectorized = TRUE), legacy_msg, fixed = TRUE)
+    expect_false(rw_model(fun = samc:::.legacy_fun(inv_mean))$vectorized)
+
+    # Type checks come before the named function checks, and unknown arguments last
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = "1/mean(x)", kernel = 8, args = list(a = 1), symmetric = FALSE,
+                                                vectorized = NA)), msg, fixed = TRUE)
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = "1/mean(x)", kernel = 8, args = list(), symmetric = TRUE,
+                                                vectorized = TRUE, foo = 1)), named_msg, fixed = TRUE)
+    expect_error(samc:::.validate_rw_model(list(name = "RW", fun = "1/mean(x)", kernel = 8, args = list(), symmetric = TRUE,
+                                                vectorized = FALSE, foo = 1)), "Unknown argument in model: foo$")
+})
+
+test_that("vectorized and per-edge calls give the same P matrix", {
+    m = matrix(c(1, 2, NA, 4, 5, 6, 7, 8, 9, NA, 11, 12), nrow = 3, byrow = TRUE)
+    m_abs = matrix(0.05, 3, 4)
+    m_abs[is.na(m)] = NA
+    gl = vec_lonlat_r()
+
+    res = testlist[[1]]$res
+    abs = testlist[[1]]$abs
+
+    inputs = list(
+        matrix = list(res, abs),
+        raster = list(terra::rast(res, crs = "local"), terra::rast(abs, crs = "local")),
+        na = list(m, m_abs),
+        lonlat = list(gl, gl * 0 + 0.05))
+
+    for (k in c(4, 8)) {
+        for (input in inputs) {
+            named = samc(input[[1]], input[[2]], model = rw_model(kernel = k))
+
+            per_edge = samc(input[[1]], input[[2]], model = rw_model(inv_mean_edge, k))
+            vec = samc(input[[1]], input[[2]], model = rw_model(inv_mean_edge, k, vectorized = TRUE))
+            expect_true(vec@model$vectorized)
+            expect_equal(vec$p_matrix, per_edge$p_matrix, tolerance = 1e-12)
+            expect_equal(vec$p_matrix, named$p_matrix, tolerance = 1e-12)
+
+            per_edge = samc(input[[1]], input[[2]], model = rw_model(asym_edge, k, asym_args))
+            vec = samc(input[[1]], input[[2]], model = rw_model(asym_edge, k, asym_args, vectorized = TRUE))
+            expect_equal(vec$p_matrix, per_edge$p_matrix, tolerance = 1e-12)
+        }
+    }
+})
+
+test_that("vectorized .tr_vals() gives the per-edge values for any block size", {
+    legacy = samc:::.legacy_fun(function(x) 1 / (mean(x) + x[1]))
+
+    for (r in list(vec_proj_r(), vec_lonlat_r(), lonlat_edge_r())) {
+        nc = terra::ncol(r)
+        # One row per block, rows that do not divide the number of rows evenly, and a single block
+        for (bc in c(1, nc, 3 * nc, 2.5e5)) {
+            for (k in c(4, 8)) {
+                for (f in list(list(inv_mean_edge, list()), list(asym_edge, asym_args))) {
+                    per_edge = samc:::.tr_vals(r, f[[1]], k, args = f[[2]], block_cells = bc)
+                    vec = samc:::.tr_vals(r, f[[1]], k, args = f[[2]], block_cells = bc, vectorized = TRUE)
+                    expect_identical(is.na(vec), is.na(per_edge))
+                    expect_equal(vec, per_edge, tolerance = 1e-12)
+                    expect_identical(typeof(vec), "double")
+                    expect_null(attributes(vec))
+                }
+
+                # Named and list functions do not use vectorized
+                expect_identical(samc:::.tr_vals(r, "1/mean(x)", k, block_cells = bc, vectorized = TRUE),
+                                 samc:::.tr_vals(r, "1/mean(x)", k, block_cells = bc))
+                expect_identical(samc:::.tr_vals(r, legacy, k, block_cells = bc, vectorized = TRUE),
+                                 samc:::.tr_vals(r, legacy, k, block_cells = bc))
+                expect_identical(samc:::.tr_vals(r, legacy, k, ssc = 1.5, block_cells = bc, vectorized = TRUE),
+                                 samc:::.tr_vals(r, legacy, k, ssc = 1.5, block_cells = bc))
+            }
+        }
+    }
+})
+
+test_that("an asymmetric vectorized function gives the same values as the per-edge function", {
+    r = vec_proj_r()
+    vals = terra::values(r, mat = FALSE)
+    nc = terra::ncol(r)
+
+    for (k in c(4, 8)) {
+        nb = samc:::.nb_steps(k)
+        per_edge = samc:::.tr_vals(r, asym_edge, k, args = asym_args)
+        vec = samc:::.tr_vals(r, asym_edge, k, args = asym_args, vectorized = TRUE)
+        expect_equal(vec, per_edge, tolerance = 1e-12)
+
+        # The values by hand, from the documented edge elements
+        expected = matrix(NA_real_, k, length(vals))
+        for (cell in seq_along(vals)) {
+            row = (cell - 1) %/% nc + 1
+            col = (cell - 1) %% nc + 1
+            for (j in seq_len(k)) {
+                r2 = row + nb$dr[j]
+                c2 = col + nb$dc[j]
+                if (r2 < 1 || r2 > terra::nrow(r) || c2 < 1 || c2 > nc) next
+                to = (r2 - 1) * nc + c2
+                if (is.na(vals[cell]) || is.na(vals[to])) next
+                ki = 2 + nb$dr[j] + 3 * (1 + nb$dc[j])
+                expected[j, cell] = asym_args$km[ki] * (vals[cell] + 0.5 * nb$dr[j] + 0.25 * nb$dc[j] + 3) /
+                    sqrt(nb$dr[j]^2 + nb$dc[j]^2)
+            }
+        }
+        expect_equal(vec, as.vector(expected), tolerance = 1e-12)
+
+        # The values of the two directions of a pair of cells differ: west from cell 18 and east from cell 17
+        dim(per_edge) = c(k, length(vals))
+        w = which(nb$dr == 0 & nb$dc == -1)
+        e = which(nb$dr == 0 & nb$dc == 1)
+        expect_false(anyNA(c(per_edge[w, 18], per_edge[e, 17])))
+        expect_false(isTRUE(all.equal(per_edge[w, 18], per_edge[e, 17])))
+    }
+
+    res_r = terra::rast(model_res, crs = "local")
+    abs_r = terra::rast(model_abs, crs = "local")
+    for (k in c(4, 8)) {
+        a = samc(res_r, abs_r, model = rw_model(asym_edge, k, asym_args))
+        b = samc(res_r, abs_r, model = rw_model(asym_edge, k, asym_args, vectorized = TRUE))
+        expect_equal(b$p_matrix, a$p_matrix, tolerance = 1e-12)
+        expect_false(isTRUE(all.equal(as.matrix(b$p_matrix), t(as.matrix(b$p_matrix)))))
+    }
+})
+
+test_that("a vectorized function is called with vectors of the per-edge elements", {
+    edge_names = c("from_cell", "to_cell", "row_offset", "col_offset", "kernel_index", "weight", "distance")
+
+    # The first two rows are NA, so that the first blocks have no edges between two non-NA cells
+    m = matrix(c(rep(NA, 10), 1:30), nrow = 8, byrow = TRUE)
+    m[c(5, 6), c(2, 4)] = NA
+    proj = terra::rast(m, crs = "local")
+
+    for (r in list(proj, vec_lonlat_r(), lonlat_edge_r())) {
+        nr = terra::nrow(r)
+        nc = terra::ncol(r)
+
+        for (bc in c(1, 3 * nc, 2.5e5)) {
+            block_rows = max(1, bc %/% nc)
+            nblocks = ceiling(nr / block_rows)
+
+            for (k in c(4, 8)) {
+                rec_e = new_recording()
+                tr_e = samc:::.tr_vals(r, recorder, k, args = list(env = rec_e), block_cells = bc)
+                rec_v = new_recording()
+                tr_v = samc:::.tr_vals(r, recorder, k, args = list(env = rec_v), block_cells = bc, vectorized = TRUE)
+                expect_equal(tr_v, tr_e, tolerance = 1e-12)
+
+                # All seven elements, in order and with the same lengths, on every call
+                expect_true(all(vapply(rec_v$edges, function(e) identical(names(e), edge_names), logical(1))))
+                expect_true(all(vapply(rec_v$edges, function(e) length(unique(lengths(e))) == 1L, logical(1))))
+
+                # The same storage types as the per-edge calls
+                types = vapply(rec_e$edges[[1]], typeof, character(1))
+                expect_true(all(vapply(rec_e$edges, function(e) identical(vapply(e, typeof, character(1)), types), logical(1))))
+                expect_true(all(vapply(rec_v$edges, function(e) identical(vapply(e, typeof, character(1)), types), logical(1))))
+
+                # Block calls have more than one edge (nc > 1); the spot-check calls have one
+                n = vapply(rec_v$edges, function(e) length(e$from_cell), integer(1))
+                block = n > 1L
+                expect_equal(sum(block), nblocks * k)
+
+                # The edges of the block calls, concatenated, are the per-edge edges in the same order
+                for (nm in edge_names) {
+                    expect_identical(do.call(c, lapply(rec_v$edges[block], `[[`, nm)), do.call(c, lapply(rec_e$edges, `[[`, nm)))
+                }
+
+                # Spot-check calls: at most ceiling(100 / k) per kernel entry, at least one for each kernel entry with an
+                # edge between two non-NA cells, and each identical to the per-edge call for the same edge
+                singles = rec_v$edges[!block]
+                dim(tr_e) = c(k, nr * nc)
+                checkable = samc:::.nb_steps(k)
+                kernel_index = 2L + checkable$dr + 3L * (1L + checkable$dc)
+                expected_ki = kernel_index[rowSums(!is.na(tr_e)) > 0]
+                single_ki = vapply(singles, function(e) e$kernel_index, integer(1))
+                expect_lte(length(singles), k * ceiling(100 / k))
+                expect_setequal(single_ki, expected_ki)
+                expect_true(all(table(single_ki) <= ceiling(100 / k)))
+
+                per_edge_key = vapply(rec_e$edges, function(e) paste(e$from_cell, e$kernel_index), character(1))
+                for (e in singles) {
+                    expect_identical(e, rec_e$edges[[match(paste(e$from_cell, e$kernel_index), per_edge_key)]])
+                    expect_false(is.na(e$to_cell))
+                    expect_false(is.na(terra::values(r, mat = FALSE)[e$from_cell]) || is.na(terra::values(r, mat = FALSE)[e$to_cell]))
+                }
+
+                # With one block, each kernel entry is checked on all of its edges between two non-NA cells, or on the
+                # sample size when there are more
+                if (nblocks == 1) expect_equal(length(singles), sum(pmin(ceiling(100 / k), rowSums(!is.na(tr_e)))))
+            }
+        }
+    }
+})
+
+test_that("a vectorized function must return one numeric value per edge", {
+    r = terra::rast(matrix(1:12, 3, 4, byrow = TRUE), crs = "local")
+    len_msg = function(len) paste0("With `vectorized = TRUE`, `fun` must return a numeric vector of length 12 (one value per edge), not length ", len)
+    class_msg = function(cls) {
+        paste0("With `vectorized = TRUE`, `fun` must return a numeric vector of length 12 (one value per edge), not an object of class \"", cls, "\"")
+    }
+
+    bad = list(
+        list(function(edge, layers, args) 1, len_msg(1)),
+        list(function(edge, layers, args) rep(1, length(edge$from_cell) + 1), len_msg(13)),
+        list(function(edge, layers, args) numeric(0), len_msg(0)),
+        list(function(edge, layers, args) rep(NA, length(edge$from_cell) - 1), len_msg(11)),
+        list(function(edge, layers, args) rep("1", length(edge$from_cell)), class_msg("character")),
+        list(function(edge, layers, args) as.list(rep(1, length(edge$from_cell))), class_msg("list")),
+        list(function(edge, layers, args) NULL, class_msg("NULL")),
+        list(function(edge, layers, args) rep(TRUE, length(edge$from_cell)), class_msg("logical")),
+        list(function(edge, layers, args) factor(edge$from_cell), class_msg("factor")))
+
+    for (b in bad) {
+        for (k in c(4, 8)) {
+            expect_error(samc:::.tr_vals(r, b[[1]], k, vectorized = TRUE), b[[2]], fixed = TRUE)
+        }
+        err = tryCatch(samc(r, r * 0 + 0.05, model = rw_model(b[[1]], 4, vectorized = TRUE)), error = function(e) e)
+        expect_s3_class(err, "error")
+        expect_identical(conditionMessage(err), b[[2]])
+        expect_null(conditionCall(err))
+    }
+
+    # An all-NA logical vector of the right length is no transitions
+    for (k in c(4, 8)) {
+        tr = samc:::.tr_vals(r, function(edge, layers, args) rep(NA, length(edge$from_cell)), k, vectorized = TRUE)
+        expect_identical(tr, rep(NA_real_, 12 * k))
+    }
+
+    # Integer values and values with attributes are stored as plain doubles
+    tr = samc:::.tr_vals(r, function(edge, layers, args) matrix(rep(2L, length(edge$from_cell)), ncol = 1), 4, vectorized = TRUE)
+    expect_identical(tr, samc:::.tr_vals(r, function(edge, layers, args) 2, 4))
+    expect_identical(samc:::.vec_result(structure(c(a = 1L, b = 2L), foo = "x"), 2), c(1, 2))
+    expect_identical(samc:::.vec_result(c(NA, NA), 2), c(NA_real_, NA_real_))
+})
+
+test_that("a vectorized function that is not elementwise gives an error", {
+    vals = c(3, 8, 1, 6, 2, 9, 4, 7, 5, 12, 10, 11)
+    r = terra::rast(matrix(vals, 3, 4, byrow = TRUE), crs = "local")
+    msg = "With `vectorized = TRUE`, the value of each edge must depend only on that edge"
+
+    not_elementwise = list(
+        function(edge, layers, args) cumsum(rep(1, length(edge$from_cell))),
+        function(edge, layers, args) rev(layers[[1]][edge$from_cell]),
+        function(edge, layers, args) rep(length(edge$from_cell), length(edge$from_cell)),
+        function(edge, layers, args) layers[[1]][edge$from_cell] / max(layers[[1]][edge$from_cell], na.rm = TRUE),
+        function(edge, layers, args) layers[[1]][edge$from_cell] * (1 + 1e-6 * (length(edge$from_cell) > 1)))
+
+    for (f in not_elementwise) {
+        for (k in c(4, 8)) {
+            for (bc in c(1, 2.5e5)) {
+                expect_error(samc:::.tr_vals(r, f, k, block_cells = bc, vectorized = TRUE), msg, fixed = TRUE)
+                expect_length(samc:::.tr_vals(r, f, k, block_cells = bc), 12 * k)
+            }
+        }
+        err = tryCatch(samc(r, r * 0 + 0.05, model = rw_model(f, 8, vectorized = TRUE)), error = function(e) e)
+        expect_s3_class(err, "error")
+        expect_true(startsWith(conditionMessage(err), msg))
+        expect_null(conditionCall(err))
+    }
+
+    # The first edge that differs, with both values. With kernel 4, the first direction is up (to the previous row),
+    # and the first edge between two non-NA cells is from cell 5 to cell 1.
+    expect_error(samc:::.tr_vals(r, not_elementwise[[3]], 4, vectorized = TRUE),
+                 paste0(msg, ". For the edge from cell 5 to cell 1, `fun` returned 12 with all edges of the call and 1 with the edge alone"),
+                 fixed = TRUE)
+
+    # A single edge result that is not a single numeric value
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(1, length(edge$from_cell)) else "1"
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE),
+                 paste0(msg, ". For the edge from cell 5 to cell 1, `fun` returned 1 with all edges of the call and an object of class ",
+                        "\"character\" and length 1 with the edge alone"), fixed = TRUE)
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(1, length(edge$from_cell)) else c(1, 1)
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), "an object of class \"numeric\" and length 2 with the edge alone", fixed = TRUE)
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(1, length(edge$from_cell)) else NA_real_
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), "returned 1 with all edges of the call and NA with the edge alone", fixed = TRUE)
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(NA, length(edge$from_cell)) else 1
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), "returned NA with all edges of the call and 1 with the edge alone", fixed = TRUE)
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(Inf, length(edge$from_cell)) else -Inf
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), "returned Inf with all edges of the call and -Inf with the edge alone", fixed = TRUE)
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(1e308, length(edge$from_cell)) else Inf
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), msg, fixed = TRUE)
+
+    # Values that match: NA, Inf, 0, and differences within the tolerance
+    ok = list(
+        function(edge, layers, args) ifelse(layers[[1]][edge$from_cell] > 6, Inf, 0),
+        function(edge, layers, args) ifelse(layers[[1]][edge$from_cell] > 6, NA, layers[[1]][edge$to_cell]),
+        function(edge, layers, args) ifelse(layers[[1]][edge$from_cell] > 6, NA, 1L),
+        function(edge, layers, args) layers[[1]][edge$from_cell] * (1 + 1e-12 * (length(edge$from_cell) > 1)),
+        function(edge, layers, args) pmin(layers[[1]][edge$from_cell], layers[[1]][edge$to_cell]))
+    for (f in ok) {
+        for (k in c(4, 8)) {
+            expect_equal(samc:::.tr_vals(r, f, k, vectorized = TRUE), samc:::.tr_vals(r, f, k), tolerance = 1e-9)
+        }
+    }
+
+    # Errors raised by the function are passed on unchanged
+    f = function(edge, layers, args) if (length(edge$from_cell) > 1) rep(1, length(edge$from_cell)) else stop("single edge failure")
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), "^single edge failure$")
+    f = function(edge, layers, args) stop("block failure")
+    expect_error(samc:::.tr_vals(r, f, 4, vectorized = TRUE), "^block failure$")
+})
+
+test_that("each kernel entry is spot-checked in the first block with an edge between two non-NA cells", {
+    # The first two rows are NA. With one row per block, the upward edges of the third row end at NA cells, so the
+    # upward kernel entries are first checked in the fourth row.
+    m = matrix(c(rep(NA, 10), 1:30), nrow = 8, byrow = TRUE)
+    r = terra::rast(m, crs = "local")
+
+    # Not elementwise only for the edges to the previous row
+    up_only = function(edge, layers, args) {
+        v = layers[[1]][edge$from_cell]
+        if (all(edge$row_offset == -1L)) v = rev(v)
+        v
+    }
+    # Not elementwise only for the edges to the next row
+    down_only = function(edge, layers, args) {
+        v = layers[[1]][edge$from_cell]
+        if (all(edge$row_offset == 1L)) v = rev(v)
+        v
+    }
+    msg = "With `vectorized = TRUE`, the value of each edge must depend only on that edge"
+
+    for (k in c(4, 8)) {
+        for (bc in c(1, 5, 2.5e5)) {
+            expect_error(samc:::.tr_vals(r, up_only, k, block_cells = bc, vectorized = TRUE), msg, fixed = TRUE)
+            expect_error(samc:::.tr_vals(r, down_only, k, block_cells = bc, vectorized = TRUE), msg, fixed = TRUE)
+        }
+
+        # The spot-check calls of the upward entries are all in the fourth row with one row per block
+        rec = new_recording()
+        samc:::.tr_vals(r, recorder, k, args = list(env = rec), block_cells = 1, vectorized = TRUE)
+        singles = Filter(function(e) length(e$from_cell) == 1L, rec$edges)
+        up = Filter(function(e) e$row_offset == -1L, singles)
+        expect_gt(length(up), 0)
+        expect_true(all(vapply(up, function(e) (e$from_cell - 1) %/% 5 + 1 == 4, logical(1))))
+        down = Filter(function(e) e$row_offset == 1L, singles)
+        expect_true(all(vapply(down, function(e) (e$from_cell - 1) %/% 5 + 1 == 3, logical(1))))
+    }
+
+    # With one row per block and a single row of non-NA cells, the side entries are checked, and the upward and
+    # downward entries have no edge between two non-NA cells
+    m = matrix(NA_real_, 4, 5)
+    m[3, ] = 1:5
+    rec = new_recording()
+    tr = samc:::.tr_vals(terra::rast(m, crs = "local"), recorder, 8, args = list(env = rec), block_cells = 1, vectorized = TRUE)
+    singles = Filter(function(e) length(e$from_cell) == 1L, rec$edges)
+    expect_setequal(vapply(singles, function(e) e$kernel_index, integer(1)), c(2L, 8L))
+    expect_length(singles, 8)
+    expect_equal(sum(!is.na(tr)), 8)
+})
+
+test_that("a vectorized function does not use the random number generator", {
+    r = vec_proj_r()
+
+    # Restore the state of the random number generator after the test
+    old_seed = if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
+    on.exit(if (is.null(old_seed)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old_seed, envir = globalenv()))
+
+    set.seed(123)
+    before = get(".Random.seed", envir = globalenv())
+    samc:::.tr_vals(r, inv_mean_edge, 8, block_cells = 1, vectorized = TRUE)
+    samc:::.tr_vals(r, asym_edge, 4, args = asym_args, vectorized = TRUE)
+    expect_identical(get(".Random.seed", envir = globalenv()), before)
+})
+
+test_that("a vectorized function works with the direct and iter methods and is rejected by conv", {
+    res = testlist[[1]]$res
+    abs = pmax(testlist[[1]]$abs, 0.00001)
+    fid = testlist[[1]]$fid
+    init = testlist[[1]]$init
+    ref = samc(res, abs, fid, model = rw_model())
+
+    direct_obj = samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, vectorized = TRUE))
+    expect_equal(direct_obj$p_matrix, ref$p_matrix, tolerance = 1e-12)
+    expect_equal(mortality(direct_obj, init = init), mortality(ref, init = init), tolerance = 1e-10)
+
+    sym_obj = samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, symmetric = TRUE, vectorized = TRUE))
+    expect_true(sym_obj@model$symmetric)
+    expect_true(sym_obj@model$vectorized)
+    expect_equal(sym_obj$p_matrix, ref$p_matrix, tolerance = 1e-12)
+
+    iter_obj = samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, symmetric = TRUE, vectorized = TRUE), options = list(method = "iter"))
+    expect_equal(iter_obj$solver, "iter")
+    expect_equal(mortality(iter_obj, init = init), mortality(ref, init = init), tolerance = 1e-6)
+
+    conv_msg = "Convolution currently only supports the '1/mean\\(x\\)' named function"
+    expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, vectorized = TRUE), options = list(method = "conv")), conv_msg)
+    expect_error(samc(res, abs, fid, model = rw_model(fun = inv_mean_edge, symmetric = TRUE, vectorized = TRUE),
+                      options = list(method = "conv")), conv_msg)
 })

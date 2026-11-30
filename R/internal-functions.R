@@ -146,7 +146,7 @@
     dir = as.integer(.model_dir(model))
 
     if (model$name == "RW") {
-        tr = .tr_vals(x, model$fun, dir, args = model$args)
+        tr = .tr_vals(x, model$fun, dir, args = model$args, vectorized = isTRUE(model$vectorized))
     } else if (model$name == "SSF") {
         tr = .tr_vals(x, model$fun, dir, ssc = model$ssc, args = model$args)
     } else {
@@ -638,6 +638,21 @@
 #' layer of `data` in cell order, named with the layer names unless they are
 #' all empty.
 #'
+#' With `vectorized = TRUE`, a user defined function is called once per
+#' block and direction, with `edge` holding the same seven elements, in the same
+#' order and with the same types, as vectors with one value per cell of the
+#' block. The constant elements (`row_offset`, `col_offset`, `kernel_index`,
+#' `weight`) are repeated to that length. Element `k` of each vector is the
+#' value of the per-edge mode for the edge from the `k`th cell of the block.
+#' The result must be a numeric vector of that length, or a logical vector of
+#' that length that is all NA (no transitions); otherwise it is an error (see
+#' `.vec_result()`). It is stored as a plain double vector. The first block in
+#' which a direction has an edge between two non-NA cells is spot-checked for
+#' that direction with `.vec_spot_check()`: `ceiling(100 / dir)` of those edges,
+#' evenly spaced, are recalculated one at a time with `edge` subset to the edge,
+#' and a value that differs from the vectorized value is an error. The sample
+#' is deterministic and does not use the random number generator.
+#'
 #' A function wrapped by `.legacy_fun()` is instead called directly as
 #' `fun(c(from, to))` with the values of the two cells. For RW/CRW models
 #' (`ssc = NULL`) its value is divided by the distance between cells. For SSF
@@ -659,15 +674,21 @@
 #' functions, this is the number of cells read per `terra::focalValues()` call.
 #' Each block is processed one direction at a time, so this bounds the
 #' temporary memory (roughly 110 bytes per cell of the block) without paying
-#' the per-call overhead of reading one row at a time.
+#' the per-call overhead of reading one row at a time. In the vectorized mode,
+#' the `edge` list adds roughly 50 bytes per cell of the block, plus the
+#' temporary memory of the function.
+#' @param vectorized Whether a user defined function is called once per block
+#' and direction with vectors of edges. Not used for named functions or for a
+#' function wrapped by `.legacy_fun()`.
 #' @noRd
-.tr_vals = function(data, fun, dir, ssc = NULL, args = list(), block_cells = 2.5e5) {
+.tr_vals = function(data, fun, dir, ssc = NULL, args = list(), block_cells = 2.5e5, vectorized = FALSE) {
     ssf = !is.null(ssc)
 
     if (is.function(fun)) {
         # A function wrapped by .legacy_fun() is called directly with the values of the two cells
         legacy_fun = attr(fun, "samc_legacy_fun", exact = TRUE)
         mode = if (is.null(legacy_fun)) "edge" else "legacy"
+        if (mode == "edge" && isTRUE(vectorized)) mode = "edge_vec"
     } else if (!ssf && fun == "1/mean(x)") {
         mode = "rw"
     } else if (ssf && fun == "x[2]") {
@@ -685,7 +706,7 @@
     # focalValues() columns of the neighbors, in direction order
     nb_cols = if (dir == 4) c(2, 4, 6, 8) else c(1:4, 6:9)
 
-    if (mode == "edge") {
+    if (mode %in% c("edge", "edge_vec")) {
         if (is.null(args)) args = list()
 
         layers = lapply(seq_len(terra::nlyr(data)), function(i) as.double(terra::values(data[[i]], mat = FALSE)))
@@ -699,6 +720,9 @@
         wrap = isTRUE(terra::is.lonlat(data, global = TRUE))
         nrows_i = as.integer(nrows)
         ncols_i = as.integer(ncols)
+
+        # Directions spot-checked in the vectorized mode
+        checked = logical(dir)
     }
 
     # One column per cell and one row per direction, so that flattening it at the end puts the directions of each
@@ -712,7 +736,7 @@
         cells = ((r1 - 1L) * ncols + 1L):(rows[length(rows)] * ncols)
         cell_rows = rep(rows, each = ncols)
 
-        if (mode == "edge") {
+        if (mode %in% c("edge", "edge_vec")) {
             cell_cols = rep(seq_len(ncols_i), length(rows))
             from = layer1[cells]
         } else {
@@ -760,12 +784,104 @@
                     # No transition from or to an NA cell, or off the map
                     v[is.na(from) | is.na(to)] = NA
                     v
+                },
+                edge_vec = {
+                    to_cell = .slab_nb(cell_rows, cell_cols, nb$dr[j], nb$dc[j], nrows_i, ncols_i, wrap)
+                    to = layer1[to_cell]
+                    n = length(cells)
+
+                    # The elements of the edge mode, with one value per cell of the block
+                    edge = list(from_cell = cells, to_cell = to_cell, row_offset = rep(nb$dr[j], n),
+                        col_offset = rep(nb$dc[j], n), kernel_index = rep(kernel_index[j], n),
+                        weight = rep(kernel_mat[kernel_index[j]], n), distance = dist[cell_rows, nb_cols[j]])
+                    v = .vec_result(fun(edge, layers, args), n)
+
+                    # No transition from or to an NA cell, or off the map
+                    masked = is.na(from) | is.na(to)
+                    v[masked] = NA
+
+                    if (!checked[j] && !all(masked)) {
+                        .vec_spot_check(fun, edge, layers, args, v, which(!masked), ceiling(100 / dir))
+                        checked[j] = TRUE
+                    }
+                    v
                 })
         }
     }
 
     dim(result) = NULL
     result
+}
+
+
+#' Check the result of a vectorized transition function
+#'
+#' The result must be a numeric vector of length `n`, or a logical vector of
+#' length `n` that is all NA.
+#'
+#' @param v The value returned by the function
+#' @param n The number of edges of the call
+#' @return `v` as a double vector with no attributes
+#' @noRd
+.vec_result = function(v, n) {
+    if (!(is.numeric(v) || (is.logical(v) && all(is.na(v))))) {
+        stop(paste0("With `vectorized = TRUE`, `fun` must return a numeric vector of length ", n,
+                    " (one value per edge), not an object of class \"", class(v)[1], "\""), call. = FALSE)
+    }
+    if (length(v) != n) {
+        stop(paste0("With `vectorized = TRUE`, `fun` must return a numeric vector of length ", n,
+                    " (one value per edge), not length ", length(v)), call. = FALSE)
+    }
+
+    as.double(v)
+}
+
+
+#' Spot-check a vectorized transition function
+#'
+#' Recalculates a sample of the edges of a vectorized call one edge at a time
+#' and compares the values. `size` of the edges in `idx`, evenly spaced over
+#' them, are checked (all of them when there are fewer). Every element of
+#' `edge` is subset to the edge, and `layers` and `args` are passed whole. Two
+#' values match when both are NA, when they are equal, or when they are both
+#' finite and differ by at most `sqrt(.Machine$double.eps)` relative to the
+#' value of the single edge. A single edge value that is not a single numeric
+#' value (or a single logical NA) does not match. The first edge that does not
+#' match is an error.
+#'
+#' @param fun The transition function
+#' @param edge,layers,args The arguments of the vectorized call
+#' @param v The vectorized values, after the NA masking
+#' @param idx The positions of the edges that can be checked
+#' @param size The number of edges to check
+#' @return `NULL`, invisibly
+#' @noRd
+.vec_spot_check = function(fun, edge, layers, args, v, idx, size) {
+    if (length(idx) > size) idx = idx[unique(round(seq(1, length(idx), length.out = size)))]
+
+    for (k in idx) {
+        b = fun(lapply(edge, `[`, k), layers, args)
+        a = v[k]
+
+        valid = length(b) == 1L && (is.numeric(b) || (is.logical(b) && is.na(b)))
+        if (valid) {
+            b = as.double(b)
+            same = (is.na(a) && is.na(b)) ||
+                (!is.na(a) && !is.na(b) && (a == b || (is.finite(a) && is.finite(b) && abs(a - b) <= sqrt(.Machine$double.eps) * abs(b))))
+        } else {
+            same = FALSE
+        }
+
+        if (!same) {
+            single = if (valid) format(b, digits = 15) else paste0("an object of class \"", class(b)[1], "\" and length ", length(b))
+            stop(paste0("With `vectorized = TRUE`, the value of each edge must depend only on that edge. For the edge from cell ",
+                        format(edge$from_cell[k], scientific = FALSE), " to cell ", format(edge$to_cell[k], scientific = FALSE),
+                        ", `fun` returned ", format(a, digits = 15),
+                        " with all edges of the call and ", single, " with the edge alone"), call. = FALSE)
+        }
+    }
+
+    invisible(NULL)
 }
 
 

@@ -44,12 +44,14 @@ methods::setOldClass(c("samc_model", "list"))
 #' \strong{User defined functions}
 #'
 #' A user defined function has the form \code{function(edge, layers, args)}. It
-#' is called once for each edge and returns a single numeric value, which is
-#' used as the transition value of the edge. \code{NA} means there is no
-#' transition along the edge. The returned value is not scaled by the weight or
-#' the distance of the edge.
+#' returns one numeric value for each edge, which is used as the transition
+#' value of the edge. \code{NA} means there is no transition along the edge.
+#' The returned value is not scaled by the weight or the distance of the edge.
+#' The function is called once for each edge, unless \code{vectorized = TRUE}
+#' (see \strong{Vectorized functions}).
 #'
-#' \code{edge} is a list describing the edge. Each element has length 1:
+#' \code{edge} is a list describing the edge. Each element has length 1, unless
+#' \code{vectorized = TRUE}:
 #' \describe{
 #'   \item{\code{from_cell}}{The cell number of the cell the transition is from.}
 #'   \item{\code{to_cell}}{The cell number of the neighboring cell the
@@ -95,6 +97,26 @@ methods::setOldClass(c("samc_model", "list"))
 #' \code{args} is passed to the function unchanged. It can hold constants and
 #' lookup tables, such as a 3x3 matrix indexed by \code{edge$kernel_index}.
 #'
+#' \strong{Vectorized functions}
+#'
+#' With \code{vectorized = TRUE}, the function is called with many edges at
+#' once. The number of edges in a call is not fixed and should not be relied on.
+#' Each element of \code{edge} is a vector with one value per edge, and all
+#' elements have the same length. \code{layers} and \code{args} are passed as
+#' when the function is called for one edge at a time. The function returns a
+#' numeric vector with one value per edge, in the same order as the edges, and
+#' the value of each edge must depend only on that edge. Use \code{ifelse()},
+#' \code{pmin()}, and \code{pmax()} where a function for a single edge would
+#' use \code{if}, \code{min()}, and \code{max()}. A constant value is written
+#' as \code{rep(1, length(edge$from_cell))}.
+#'
+#' The transition values are the same as when the function is called for one
+#' edge at a time, and the transition matrix is built faster. \code{samc()}
+#' checks the length of the result, and recalculates a sample of the edges one
+#' at a time and gives an error if the values differ. A function that gives
+#' random values therefore cannot be vectorized. Named functions do not use
+#' \code{vectorized}.
+#'
 #' \strong{Symmetry}
 #'
 #' For a user defined function, \code{symmetric} declares whether the function
@@ -124,7 +146,7 @@ methods::setOldClass(c("samc_model", "list"))
 #' the \code{data} value of the cell the transition is from, and \code{x[2]} is
 #' the \code{data} value of the cell it is to. The transition value of the edge
 #' is the returned value divided by the distance between the cells. The list form
-#' has no \code{args}.
+#' has no \code{args} and no \code{vectorized}.
 #'
 #' @param fun A user defined function of the form
 #' \code{function(edge, layers, args)}, or the name of a supported named
@@ -135,15 +157,21 @@ methods::setOldClass(c("samc_model", "list"))
 #' \code{8}.
 #' @param args A list passed unchanged to a user defined \code{fun}. Must be
 #' empty for named functions.
-#' @param ... Not used. Must be empty. \code{symmetric} must be given by name.
+#' @param ... Not used. Must be empty. \code{symmetric} and \code{vectorized}
+#' must be given by name.
 #' @param symmetric A single \code{TRUE} or \code{FALSE} value. Whether a user
 #' defined \code{fun} gives the same value for both directions of each pair of
 #' neighboring cells. Defaults to \code{FALSE}. Must not be given when
 #' \code{fun} is a named function.
+#' @param vectorized A single \code{TRUE} or \code{FALSE} value. Whether a
+#' user defined \code{fun} is called with many edges at once (see
+#' \strong{Vectorized functions}). Defaults to \code{FALSE}. Must be
+#' \code{FALSE} when \code{fun} is a named function.
 #'
 #' @return A \code{samc_model} object (a list with elements \code{name},
-#' \code{fun}, \code{kernel}, \code{args}, and \code{symmetric}) for use as the
-#' \code{model} argument of \code{\link{samc}()}
+#' \code{fun}, \code{kernel}, \code{args}, \code{symmetric}, and
+#' \code{vectorized}) for use as the \code{model} argument of
+#' \code{\link{samc}()}
 #'
 #' @seealso \code{\link{samc}()}
 #'
@@ -169,6 +197,16 @@ methods::setOldClass(c("samc_model", "list"))
 #' model = rw_model(fun = inv_mean, kernel = 8, symmetric = TRUE)
 #' samc_obj = samc(res_data, abs_data, model = model)
 #'
+#' # The same function written for many edges at once, which gives the same
+#' # transition matrix and is built faster
+#' inv_mean_vec = function(edge, layers, args) {
+#'     res = layers[[1]]
+#'     2 / ((res[edge$from_cell] + res[edge$to_cell]) * edge$distance)
+#' }
+#' model = rw_model(fun = inv_mean_vec, kernel = 8, symmetric = TRUE, vectorized = TRUE)
+#' samc_vec = samc(res_data, abs_data, model = model)
+#' all.equal(samc_obj$p_matrix, samc_vec$p_matrix)
+#'
 #' # User defined transition function using `args`, with a 3x3 matrix of
 #' # weights indexed by the position of the neighbor. Moving up (toward the
 #' # first row) is favored.
@@ -185,7 +223,7 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' @export
 
-rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric = NULL) {
+rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric = NULL, vectorized = FALSE) {
     .check_rw_dots(...length(), names(substitute(list(...)))[-1])
 
     if (!is.function(fun) && .is_single_string(fun) && fun %in% .rw_funs) {
@@ -197,7 +235,7 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
         symmetric = FALSE
     }
 
-    .validate_rw_model(list(name = "RW", fun = fun, kernel = kernel, args = args, symmetric = symmetric))
+    .validate_rw_model(list(name = "RW", fun = fun, kernel = kernel, args = args, symmetric = symmetric, vectorized = vectorized))
 }
 
 
@@ -205,7 +243,7 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
 #'
 #' Named arguments in `...` are reported by name, with a hint for the list form
 #' names `dir` and `sym`. Unnamed arguments are reported as arguments that must
-#' be named.
+#' be named (`symmetric` and `vectorized`).
 #'
 #' @param n The number of arguments in `...`
 #' @param nms The names of the arguments in `...`, or `NULL`
@@ -225,21 +263,23 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
     if (length(unknown) > 0)
         stop(paste("Unknown argument in `rw_model()`:", paste(unknown, collapse = ", ")), call. = FALSE)
 
-    stop("Arguments after `args` in `rw_model()` must be named: `symmetric`", call. = FALSE)
+    stop("Arguments after `args` in `rw_model()` must be named: `symmetric`, `vectorized`", call. = FALSE)
 }
 
 
 #' Validate an RW model
 #'
 #' Checks the elements of an RW model and returns them as a `samc_model`
-#' object, in the order `name`, `fun`, `kernel`, `args`, `symmetric`.
+#' object, in the order `name`, `fun`, `kernel`, `args`, `symmetric`,
+#' `vectorized`. `vectorized` must be `FALSE` for a named function and for a
+#' function wrapped by `.legacy_fun()`.
 #'
 #' @param x A list or `samc_model` object with elements `name`, `fun`,
-#' `kernel`, `args`, and `symmetric`
+#' `kernel`, `args`, `symmetric`, and `vectorized`
 #' @return A `samc_model` object
 #' @noRd
 .validate_rw_model = function(x) {
-    fields = c("name", "fun", "kernel", "args", "symmetric")
+    fields = c("name", "fun", "kernel", "args", "symmetric", "vectorized")
     x = unclass(x)
     x_names = names(x)
 
@@ -264,11 +304,20 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
     if (!is.list(x$args))
         stop("`args` must be a list", call. = FALSE)
 
+    if (!.is_single_logical(x$vectorized))
+        stop("`vectorized` must be set to either TRUE or FALSE", call. = FALSE)
+
     if (!is.function(x$fun) && !identical(x$symmetric, unname(.rw_named_sym[x$fun])))
         stop(paste0("`symmetric` must be ", .rw_named_sym[[x$fun]], " for the named function \"", x$fun, "\""), call. = FALSE)
 
     if (!is.function(x$fun) && length(x$args) > 0)
         stop("`args` must be empty when `fun` is a named function", call. = FALSE)
+
+    if (!is.function(x$fun) && x$vectorized)
+        stop("`vectorized` must be FALSE when `fun` is a named function", call. = FALSE)
+
+    if (is.function(x$fun) && x$vectorized && !is.null(attr(x$fun, "samc_legacy_fun", exact = TRUE)))
+        stop("`vectorized` must be FALSE when `fun` is a function(x) from a model list", call. = FALSE)
 
     unknown_args = x_names[!(x_names %in% fields)]
     if (length(unknown_args) > 0)
@@ -332,9 +381,9 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
 #'
 #' A `samc_model` object is revalidated. An RW model list, already validated
 #' by `.validate_rw()`, is converted with its `dir` as the `kernel`, an empty
-#' `args`, and its `sym` as `symmetric` for a user defined function. For a
-#' named function, `symmetric` comes from the named function. A user defined
-#' `fun` of a list is wrapped with `.legacy_fun()`.
+#' `args`, its `sym` as `symmetric` for a user defined function, and
+#' `vectorized = FALSE`. For a named function, `symmetric` comes from the named
+#' function. A user defined `fun` of a list is wrapped with `.legacy_fun()`.
 #'
 #' @param x A `samc_model` object or a validated RW model list
 #' @return A `samc_model` object
@@ -348,5 +397,5 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
     symmetric = x$sym
     if (!is.function(fun) && .is_single_string(fun)) symmetric = .rw_named_sym[[fun]]
 
-    .validate_rw_model(list(name = "RW", fun = fun, kernel = x$dir, args = list(), symmetric = symmetric))
+    .validate_rw_model(list(name = "RW", fun = fun, kernel = x$dir, args = list(), symmetric = symmetric, vectorized = FALSE))
 }
