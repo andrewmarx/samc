@@ -36,12 +36,39 @@ test_that("rw_model() returns a validated samc_model", {
     mu = rw_model(fun = inv_mean_edge, kernel = 8, sym = TRUE, args = a)
     expect_identical(unclass(mu), list(name = "RW", fun = inv_mean_edge, kernel = 8, sym = TRUE, args = a))
 
-    # The signature of a user defined function is not checked, and it is not wrapped
+    # A primitive with ... is accepted, and a user defined function is not wrapped
     expect_identical(rw_model(fun = max)$fun, max)
     expect_null(attr(rw_model(fun = inv_mean_edge)$fun, "samc_legacy_fun"))
 
     # rw_model() has no dir argument
     expect_error(rw_model(dir = 8), "unused argument")
+})
+
+test_that("a user defined fun must accept three arguments", {
+    msg = "`fun` must be a function of three arguments: `function(edge, layers, args)`"
+
+    expect_error(rw_model(fun = function(x) 1 / mean(x)), msg, fixed = TRUE)
+    expect_error(rw_model(fun = function() 1), msg, fixed = TRUE)
+    expect_error(rw_model(fun = function(edge, layers, args, extra) 1), msg, fixed = TRUE)
+    expect_error(rw_model(fun = function(edge, ..., extra) 1), msg, fixed = TRUE)
+
+    for (f in list(function(edge, layers, args) 1, function(e, l, a) 1, function(...) 1,
+                   function(edge, ...) 1, function(edge, layers, args, extra = 1) 1, max, sum)) {
+        expect_identical(rw_model(fun = f)$fun, f)
+    }
+
+    # A list function(x) is wrapped and works
+    res = samc::example_split_corridor$res
+    abs = samc::example_split_corridor$abs
+    listed = samc(res, abs, model = list(fun = inv_mean, dir = 8, sym = TRUE))
+    expect_s4_class(listed, "samc")
+    expect_equal(listed$p_matrix, samc(res, abs, model = rw_model(fun = "1/mean(x)", kernel = 8))$p_matrix,
+                 tolerance = 1e-12)
+
+    # A modified samc_model is revalidated
+    m = rw_model(fun = inv_mean_edge)
+    m$fun = inv_mean
+    expect_error(samc(res, abs, model = m), msg, fixed = TRUE)
 })
 
 test_that("sym of a named function comes from the lookup and cannot be given", {

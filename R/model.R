@@ -127,7 +127,9 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' @param fun A user defined function of the form
 #' \code{function(edge, layers, args)}, or the name of a supported named
-#' function as a string. Defaults to \code{"1/mean(x)"}.
+#' function as a string. A user defined function must accept the three
+#' arguments \code{edge}, \code{layers}, and \code{args}. Defaults to
+#' \code{"1/mean(x)"}.
 #' @param kernel The neighbors of each cell. Must be either \code{4} or
 #' \code{8}.
 #' @param sym A single \code{TRUE} or \code{FALSE} value. Whether a user defined
@@ -218,6 +220,9 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = NULL, args = list()) {
 
     .check_model_fun(x$fun, .rw_funs, "RW")
 
+    if (is.function(x$fun) && !.accepts_three_args(x$fun))
+        stop("`fun` must be a function of three arguments: `function(edge, layers, args)`", call. = FALSE)
+
     if (!.is_valid_dir(x$kernel))
         stop("`kernel` must be set to either 4 or 8", call. = FALSE)
 
@@ -241,6 +246,28 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, sym = NULL, args = list()) {
     class(model) = c("samc_model", "list")
 
     model
+}
+
+
+#' Check that a function accepts three positional arguments
+#'
+#' A function accepts three positional arguments if it has `...` or at least
+#' three formals, and every formal without a default is filled by one of the
+#' three arguments. Primitives are checked with `formals(args(fun))`.
+#'
+#' @param fun A function
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.accepts_three_args = function(fun) {
+    fmls = formals(args(fun))
+    nms = names(fmls)
+    required = vapply(fmls, function(f) is.symbol(f) && !nzchar(as.character(f)), logical(1))
+    has_dots = "..." %in% nms
+    required = required & nms != "..."
+
+    if (has_dots && any(required[seq_along(nms) > match("...", nms)])) return(FALSE)
+
+    sum(required) <= 3 && (has_dots || length(nms) >= 3)
 }
 
 
