@@ -42,7 +42,7 @@ for (dir in c(4, 8)) {
 
   test_that(paste("global lonlat samc wraps edges at the antimeridian for dir =", dir), {
     invisible(utils::capture.output(
-      samc_obj <- samc(global_r, global_abs, model = list(fun = "1/mean(x)", dir = dir, sym = TRUE))
+      samc_obj <- samc(global_r, global_abs, model = list(fun = "1/mean(x)", dir = dir))
     ))
     q = as.matrix(samc_obj$q_matrix)
 
@@ -78,11 +78,11 @@ for (dir in c(4, 8)) {
 
 test_that("global lonlat CRW builds an edge for every wrapped RW edge", {
   invisible(utils::capture.output(
-    rw <- samc(global_r, global_abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE))
+    rw <- samc(global_r, global_abs, model = list(fun = "1/mean(x)", dir = 8))
   ))
 
   crw = suppressWarnings(samc(global_r, global_abs,
-    model = list(name = "CRW", fun = "1/mean(x)", dir = 8, sym = TRUE, dist = "vonMises", kappa = 1)))
+    model = list(name = "CRW", fun = "1/mean(x)", dir = 8, dist = "vonMises", kappa = 1)))
 
   expect_equal(nrow(crw$q_matrix), sum(rw$q_matrix > 0))
   expect_equal(unname(Matrix::rowSums(crw$q_matrix)), rep(0.99, nrow(crw$q_matrix)), tolerance = 1e-10)

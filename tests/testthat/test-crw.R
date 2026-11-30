@@ -10,7 +10,7 @@ crw_kappa = 2
 # restricted to the 4 compass headings (N, W, E, S) and row-normalised.
 crw_turn_probs = function(dir) {
   samc_obj = suppressWarnings(samc(crw_r, crw_abs,
-    model = list(name = "CRW", fun = "1/mean(x)", dir = dir, sym = TRUE, dist = "vonMises", kappa = crw_kappa)))
+    model = list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = crw_kappa)))
 
   compass = if (dir == 4) 1:4 else c(2, 4, 5, 7)
   crw_map = samc_obj@crw_map
@@ -51,7 +51,7 @@ test_that("CRW turning kernel follows the von Mises distribution for dir = 8", {
 # that remain, row-normalised.
 crw_edge_probs = function(dir, kappa) {
   samc_obj = suppressWarnings(samc(crw_r, crw_abs,
-    model = list(name = "CRW", fun = "1/mean(x)", dir = dir, sym = TRUE, dist = "vonMises", kappa = kappa)))
+    model = list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = kappa)))
 
   north = if (dir == 4) 1 else 2
   nxt = if (dir == 4) c(W = 2, E = 3, S = 4) else c(W = 4, E = 5, SW = 6, S = 7, SE = 8)
@@ -84,7 +84,7 @@ test_that("CRW with large kappa builds a valid P matrix", {
   for (dir in c(4, 8)) {
     for (kappa in c(500, 5000, 1e5, 1e6)) {
       samc_obj = suppressWarnings(samc(crw_r, crw_abs,
-        model = list(name = "CRW", fun = "1/mean(x)", dir = dir, sym = TRUE, dist = "vonMises", kappa = kappa)))
+        model = list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = kappa)))
 
       expect_false(anyNA(samc_obj@data@f@x))
       expect_equal(as.vector(survival(samc_obj)), rep(100, 25), tolerance = 1e-6)
@@ -122,7 +122,7 @@ for (dir in c(4, 8)) {
   for (kappa in c(0, 2, 10)) {
     test_that(paste0("CRW long-term dispersal(samc, dest) is exact (dir = ", dir, ", kappa = ", kappa, ")"), {
       samc_obj = suppressWarnings(samc(crw_disp_r, crw_abs, crw_disp_fid,
-        model = list(name = "CRW", fun = "1/mean(x)", dir = dir, sym = TRUE, dist = "vonMises", kappa = kappa)))
+        model = list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = kappa)))
 
       for (dest in c(1, 8, 13)) {
         ref = crw_disp_ref(samc_obj, dest)
@@ -149,7 +149,7 @@ for (dir in c(4, 8)) {
 
 test_that("CRW long-term dispersal() without dest is disabled", {
   samc_obj = suppressWarnings(samc(crw_disp_r, crw_abs, crw_disp_fid,
-    model = list(name = "CRW", fun = "1/mean(x)", dir = 4, sym = TRUE, dist = "vonMises", kappa = 2)))
+    model = list(name = "CRW", fun = "1/mean(x)", dir = 4, dist = "vonMises", kappa = 2)))
 
   expect_error(dispersal(samc_obj, origin = 7), "not currently supported for CRW")
   expect_error(dispersal(samc_obj, init = rep(1, nrow(samc_obj@crw_map))), "not currently supported for CRW")

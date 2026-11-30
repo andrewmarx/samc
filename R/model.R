@@ -112,8 +112,9 @@ methods::setOldClass(c("samc_model", "list"))
 #' \code{model = list(fun = fun, dir = dir, sym = sym)}, where \code{dir} takes
 #' the values of \code{kernel}. The list may also contain \code{name = "RW"}.
 #' \code{sym} is optional and defaults to \code{FALSE}, and it is used for a user
-#' defined function. For a named function, the \code{sym} of the list is ignored
-#' and the symmetry of the named function is used.
+#' defined function. Giving \code{sym} with a named function in the list gives a
+#' warning that \code{sym} has no effect and should be removed; the symmetry of
+#' the named function is used.
 #' \code{samc()} converts the list to a \code{samc_model} object, which is
 #' stored in the \code{model} slot of the \code{\link{samc-class}} object. For
 #' a named function, this is the same object as the equivalent
@@ -151,7 +152,7 @@ methods::setOldClass(c("samc_model", "list"))
 #' samc_obj = samc(res_data, abs_data, model = model)
 #'
 #' # The equivalent list form gives the same model
-#' samc_list = samc(res_data, abs_data, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE))
+#' samc_list = samc(res_data, abs_data, model = list(fun = "1/mean(x)", dir = 8))
 #' identical(samc_obj@model, samc_list@model)
 #'
 #' # User defined transition function: the reciprocal of the mean of the values

@@ -51,7 +51,7 @@ for (dir in c(4, 8)) {
     abs_r = lookup_ll
     terra::values(abs_r) = 0.01
 
-    invisible(utils::capture.output(samc_obj <- samc(lookup_ll, abs_r, model = list(fun = "1/mean(x)", dir = dir, sym = TRUE))))
+    invisible(utils::capture.output(samc_obj <- samc(lookup_ll, abs_r, model = list(fun = "1/mean(x)", dir = dir))))
     q = samc_obj$q_matrix
 
     # Interior cell: every neighbor in the requested directions is reachable

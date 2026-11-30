@@ -2,7 +2,7 @@
 
 opt_res = samc::example_split_corridor$res
 opt_abs = samc::example_split_corridor$abs
-opt_model = list(fun = "1/mean(x)", dir = 8, sym = TRUE)
+opt_model = list(fun = "1/mean(x)", dir = 8)
 
 test_that("method 'iter' is accepted", {
   samc_obj = suppressWarnings(samc(opt_res, opt_abs, model = opt_model, options = list(method = "iter")))

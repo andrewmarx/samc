@@ -56,7 +56,7 @@ test_that("SpatRasters without a CRS work with the convolution and CRW paths", {
   abs_r = terra::rast(abs)
   expect_true(is.na(suppressWarnings(terra::is.lonlat(res_r))))
 
-  rw_model = list(fun = "1/mean(x)", dir = 8, sym = TRUE)
+  rw_model = list(fun = "1/mean(x)", dir = 8)
   conv_opts = list(method = "conv", threads = 1)
 
   conv_r = suppressWarnings(samc(res_r, abs_r, model = rw_model, options = conv_opts))
@@ -65,7 +65,7 @@ test_that("SpatRasters without a CRS work with the convolution and CRW paths", {
                mortality(conv_m, init = res, time = 5),
                tolerance = 1e-12)
 
-  crw_model = list(name = "CRW", fun = "1/mean(x)", dir = 8, sym = TRUE, dist = "vonMises", kappa = 1)
+  crw_model = list(name = "CRW", fun = "1/mean(x)", dir = 8, dist = "vonMises", kappa = 1)
   expect_no_error(suppressWarnings(samc(res_r, abs_r, model = crw_model)))
 })
 
@@ -85,18 +85,18 @@ test_that("lonlat warnings still fire for the convolution and CRW paths", {
     msgs
   }
 
-  conv_warnings = collect_warnings(samc(res_r, abs_r, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE),
+  conv_warnings = collect_warnings(samc(res_r, abs_r, model = list(fun = "1/mean(x)", dir = 8),
                                         options = list(method = "conv", threads = 1)))
   expect_true(any(grepl("Convolution method currently does not properly correct directions for lonlat", conv_warnings)))
 
-  crw_warnings = collect_warnings(samc(res_r, abs_r, model = list(name = "CRW", fun = "1/mean(x)", dir = 8, sym = TRUE,
+  crw_warnings = collect_warnings(samc(res_r, abs_r, model = list(name = "CRW", fun = "1/mean(x)", dir = 8,
                                                                   dist = "vonMises", kappa = 1)))
   expect_true(any(grepl("CRW does not properly adjust turning angles for lonlat", crw_warnings)))
 })
 
 test_that("disconnected regions give a warning and connected inputs do not", {
 
-  rw_model = list(fun = "1/mean(x)", dir = 8, sym = TRUE)
+  rw_model = list(fun = "1/mean(x)", dir = 8)
 
   res = matrix(1, 5, 5)
   abs = matrix(0.01, 5, 5)
@@ -134,7 +134,7 @@ test_that("P matrix construction rejects the conv method", {
 
 test_that("non-square cells only give a warning when there is no CRS", {
 
-  rw_model = list(fun = "1/mean(x)", dir = 8, sym = TRUE)
+  rw_model = list(fun = "1/mean(x)", dir = 8)
   res = matrix(seq(1, 2, length.out = 100), 10, 10)
   abs = matrix(0.01, 10, 10)
   ext = terra::ext(0, 20, 0, 10)
@@ -155,7 +155,7 @@ test_that("negative data values give an error", {
   res[2, 2] = -1
   abs = matrix(0.01, 5, 5)
 
-  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE)),
+  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8)),
                "The data must not have negative values")
 })
 
@@ -165,9 +165,9 @@ test_that("an invalid dir gives an error naming the argument", {
   msg = "`dir` must be set to either 4 or 8"
 
   models = list(
-    function(dir) list(fun = "1/mean(x)", dir = dir, sym = TRUE),
-    function(dir) list(name = "CRW", fun = "1/mean(x)", dir = dir, sym = TRUE, dist = "vonMises", kappa = 1),
-    function(dir) list(name = "SSF", fun = "x[2]", dir = dir, sym = FALSE, ssc = 1)
+    function(dir) list(fun = "1/mean(x)", dir = dir),
+    function(dir) list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = 1),
+    function(dir) list(name = "SSF", fun = "x[2]", dir = dir, ssc = 1)
   )
 
   for (model in models) {
@@ -192,21 +192,21 @@ test_that("missing, unknown, duplicate, and unnamed model arguments are listed i
   expect_error(samc(res, abs, model = list(dir = 8, sym = TRUE)), "Missing argument in model: fun$")
   expect_error(samc(res, abs, model = list(sym = TRUE)), "Missing argument in model: fun, dir$")
   expect_error(samc(res, abs, model = list(name = "SSF", fun = "x[2]")), "Missing argument in model: dir, ssc$")
-  expect_error(samc(res, abs, model = list(name = "CRW", fun = "1/mean(x)", dir = 8, sym = TRUE)),
+  expect_error(samc(res, abs, model = list(name = "CRW", fun = "1/mean(x)", dir = 8)),
                "Missing argument in model: dist, kappa$")
 
-  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE, foo = 1)),
+  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, foo = 1)),
                "Unknown argument in model: foo$")
-  expect_error(samc(res, abs, model = list(foo = 1, fun = "1/mean(x)", dir = 8, sym = TRUE, bar = 2)),
+  expect_error(samc(res, abs, model = list(foo = 1, fun = "1/mean(x)", dir = 8, bar = 2)),
                "Unknown argument in model: foo, bar$")
 
-  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, dir = 4, sym = TRUE)),
+  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, dir = 4)),
                "Duplicate argument in model: dir$")
   expect_error(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, dir = 4, dir = 4, sym = TRUE, sym = TRUE)),
                "Duplicate argument in model: dir, sym$")
 
   expect_error(samc(res, abs, model = list("1/mean(x)", 8, TRUE)), "model: all elements must be named")
-  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", 8, sym = TRUE)), "model: all elements must be named")
+  expect_error(samc(res, abs, model = list(fun = "1/mean(x)", 8)), "model: all elements must be named")
 })
 
 test_that("the conv method only accepts the 1/mean(x) named function", {
@@ -216,7 +216,7 @@ test_that("the conv method only accepts the 1/mean(x) named function", {
   conv = list(method = "conv")
 
   expect_error(samc(res, abs, model = list(fun = function(x) 1 / mean(x), dir = 8, sym = TRUE), options = conv), msg)
-  expect_no_error(suppressWarnings(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE), options = conv)))
+  expect_no_error(suppressWarnings(samc(res, abs, model = list(fun = "1/mean(x)", dir = 8), options = conv)))
 })
 
 test_that("an invalid fun gives an error naming the argument and the supported names", {
