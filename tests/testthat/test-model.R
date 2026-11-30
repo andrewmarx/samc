@@ -710,3 +710,33 @@ test_that("CRW and SSF lists accept function(x) and wrap it", {
     expect_identical(attr(a@model$fun, "samc_legacy_fun"), inv_mean)
     expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
 })
+
+
+test_that("sym is optional in RW lists", {
+    # Named function: sym comes from the lookup
+    m = samc:::.validate_model(list(fun = "1/mean(x)", dir = 8), "direct")
+    expect_true(m$sym)
+    expect_identical(m, rw_model())
+    expect_identical(samc:::.validate_model(list(name = "RW", fun = "1/mean(x)", dir = 4), "direct"), rw_model(kernel = 4))
+
+    # User defined function: sym defaults to FALSE
+    mu = samc:::.validate_model(list(fun = inv_mean, dir = 4), "direct")
+    expect_false(mu$sym)
+    expect_identical(mu$sym, samc:::.validate_model(list(fun = inv_mean, dir = 4, sym = FALSE), "direct")$sym)
+
+    res = testlist[[1]]$res
+    abs = testlist[[1]]$abs
+    a = samc(res, abs, model = list(fun = inv_mean, dir = 8))
+    b = samc(res, abs, model = list(fun = inv_mean, dir = 8, sym = FALSE))
+    expect_false(a@model$sym)
+    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
+
+    a = samc(res, abs, model = list(fun = "1/mean(x)", dir = 8))
+    b = samc(res, abs, model = list(fun = "1/mean(x)", dir = 8, sym = TRUE))
+    expect_true(a@model$sym)
+    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
+
+    # A supplied sym is still validated
+    expect_error(samc:::.validate_model(list(fun = inv_mean, dir = 8, sym = NA), "direct"), "`sym` must be set to either TRUE or FALSE")
+    expect_error(samc:::.validate_model(list(fun = "1/mean(x)", dir = 8, sym = NULL), "direct"), "`sym` must be set to either TRUE or FALSE")
+})

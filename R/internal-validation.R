@@ -53,7 +53,7 @@
 #'
 #' Validates the model for the samc() function. A list without a `name` is an
 #' RW model. RW models, given as a `samc_model` object or as a list, are
-#' returned as a `samc_model` object. CRW and SSF models are returned as lists.
+#' returned as a `samc_model` object. CRW and SSF models are returned as lists. An omitted `sym` is `FALSE`.
 #'
 #' @param x A list or a `samc_model` object
 #' @param method The method to validate against
@@ -78,6 +78,10 @@
 
     if (!("name" %in% names)) {
         x$name = "RW"
+    }
+
+    if (!("sym" %in% names)) {
+        x$sym = FALSE
     }
 
     switch(

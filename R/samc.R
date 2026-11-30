@@ -37,7 +37,7 @@ NULL
 #' the form \code{function(edge, layers, args)}.
 #'
 #' The \code{model} parameter can also be a list with the following template:
-#' \code{list(fun = `function`, dir = `numeric`, sym = `logical`)}. A user defined
+#' \code{list(fun = `function`, dir = `numeric`, sym = `logical`)}, where \code{sym} is optional. A user defined
 #' \code{fun} in a list must be a mathematical function
 #' taking a single vector \code{x} as input. \code{x[1]} contains the value for node \emph{i} and
 #' \code{x[2]} contains the value for node \emph{j} from the \code{data} input to \code{samc()}.
@@ -45,7 +45,7 @@ NULL
 #' For random walk models, \code{dir} is the \code{kernel} of \code{\link{rw_model}()}, and the
 #' list is converted to the same model object as the equivalent \code{\link{rw_model}()} call.
 #' \code{sym} is an optimization to reduce redundant work for when a user defined \code{fun} is commutative.
-#' It must be either \code{TRUE} or \code{FALSE}, and it is not used for named functions of random walk models. The transition value of an edge from or to an
+#' It must be either \code{TRUE} or \code{FALSE}, it defaults to \code{FALSE} when omitted for all model types, and it is not used for named functions of random walk models. The transition value of an edge from or to an
 #' \code{NA} cell, or to a cell outside the map, is always \code{NA}, whatever \code{fun} returns.
 #'
 #' Special cases for \code{fun} exist to significantly speed up creation of the samc model.

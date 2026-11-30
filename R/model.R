@@ -111,9 +111,9 @@ methods::setOldClass(c("samc_model", "list"))
 #' \code{samc()} also accepts the list form
 #' \code{model = list(fun = fun, dir = dir, sym = sym)}, where \code{dir} takes
 #' the values of \code{kernel}. The list may also contain \code{name = "RW"}.
-#' \code{sym} must be given, and it is used for a user defined function. For a
-#' named function, the \code{sym} of the list is ignored and the symmetry of the
-#' named function is used.
+#' \code{sym} is optional and defaults to \code{FALSE}, and it is used for a user
+#' defined function. For a named function, the \code{sym} of the list is ignored
+#' and the symmetry of the named function is used.
 #' \code{samc()} converts the list to a \code{samc_model} object, which is
 #' stored in the \code{model} slot of the \code{\link{samc-class}} object. For
 #' a named function, this is the same object as the equivalent

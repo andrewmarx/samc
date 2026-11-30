@@ -191,7 +191,7 @@ test_that("missing, unknown, duplicate, and unnamed model arguments are listed i
 
   expect_error(samc(res, abs, model = list(dir = 8, sym = TRUE)), "Missing argument in model: fun$")
   expect_error(samc(res, abs, model = list(sym = TRUE)), "Missing argument in model: fun, dir$")
-  expect_error(samc(res, abs, model = list(name = "SSF", fun = "x[2]")), "Missing argument in model: dir, sym, ssc$")
+  expect_error(samc(res, abs, model = list(name = "SSF", fun = "x[2]")), "Missing argument in model: dir, ssc$")
   expect_error(samc(res, abs, model = list(name = "CRW", fun = "1/mean(x)", dir = 8, sym = TRUE)),
                "Missing argument in model: dist, kappa$")
 
@@ -246,4 +246,31 @@ test_that("an invalid fun gives an error naming the argument and the supported n
     expect_error(samc(res, abs, model = model(c("1/mean(x)", "x[2]"))), msg)
     expect_error(samc(res, abs, model = model(list("1/mean(x)"))), msg)
   }
+})
+
+
+test_that("sym is optional in model lists and defaults to FALSE", {
+  res = testlist[[1]]$res
+  abs = testlist[[1]]$abs
+
+  crw = list(name = "CRW", fun = "1/mean(x)", dir = 8, dist = "vonMises", kappa = 1)
+  ssf = list(name = "SSF", fun = "x[2]", dir = 8, ssc = 1)
+
+  for (m in list(crw, ssf)) {
+    expect_false(samc:::.validate_model(m, "direct")$sym)
+    m_sym = m
+    m_sym$sym = FALSE
+    a = suppressWarnings(samc(res, abs, model = m))
+    b = suppressWarnings(samc(res, abs, model = m_sym))
+    expect_equal(a$p_matrix, b$p_matrix, tolerance = 1e-12)
+    expect_equal(survival(a), survival(b), tolerance = 1e-12)
+  }
+
+  # Missing arguments other than sym are still reported, without sym
+  expect_error(samc(res, abs, model = list(name = "SSF", fun = "x[2]")), "Missing argument in model: dir, ssc$")
+  expect_error(samc(res, abs, model = list(name = "CRW", fun = "1/mean(x)", dir = 8)), "Missing argument in model: dist, kappa$")
+
+  # A supplied sym is still validated
+  expect_error(samc(res, abs, model = c(ssf, sym = NA)), "`sym` must be set to either TRUE or FALSE")
+  expect_error(samc(res, abs, model = c(crw, sym = "TRUE")), "`sym` must be set to either TRUE or FALSE")
 })
