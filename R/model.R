@@ -175,6 +175,8 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' @seealso \code{\link{samc}()}
 #'
+#' @aliases samc_model-class
+#'
 #' @examples
 #' res_data = samc::example_split_corridor$res
 #' abs_data = samc::example_split_corridor$abs
