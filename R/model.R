@@ -4,6 +4,15 @@
 # Model objects are validated lists with the class c("samc_model", "list").
 # Registering the class lets them be used where S4 expects a "list", including
 # the `model` slot of the samc class and the signatures of the samc() methods.
+
+#' samc model class
+#'
+#' Class of the model objects stored in the \code{model} slot of the
+#' samc-class
+#'
+#' @name samc_model-class
+#' @keywords internal
+#'
 methods::setOldClass(c("samc_model", "list"))
 
 
@@ -141,7 +150,7 @@ methods::setOldClass(c("samc_model", "list"))
 #' \code{samc()} converts the list to a \code{samc_model} object, which is
 #' stored in the \code{model} slot of the \code{\link{samc-class}} object. For
 #' a named function, this is the same object as the equivalent
-#' \code{rw_model()} call. A user defined function in the list form takes a
+#' \code{.rw_model()} call. A user defined function in the list form takes a
 #' single vector \code{x} and returns a single numeric value. \code{x[1]} is
 #' the \code{data} value of the cell the transition is from, and \code{x[2]} is
 #' the \code{data} value of the cell it is to. The transition value of the edge
@@ -175,14 +184,12 @@ methods::setOldClass(c("samc_model", "list"))
 #'
 #' @seealso \code{\link{samc}()}
 #'
-#' @aliases samc_model-class
-#'
 #' @examples
 #' res_data = samc::example_split_corridor$res
 #' abs_data = samc::example_split_corridor$abs
 #'
 #' # Named transition function
-#' model = rw_model(fun = "1/mean(x)", kernel = 8)
+#' model = .rw_model(fun = "1/mean(x)", kernel = 8)
 #' samc_obj = samc(res_data, abs_data, model = model)
 #'
 #' # The equivalent list form gives the same model
@@ -196,7 +203,7 @@ methods::setOldClass(c("samc_model", "list"))
 #'     res = layers[[1]]
 #'     1 / (mean(c(res[edge$from_cell], res[edge$to_cell])) * edge$distance)
 #' }
-#' model = rw_model(fun = inv_mean, kernel = 8, symmetric = TRUE)
+#' model = .rw_model(fun = inv_mean, kernel = 8, symmetric = TRUE)
 #' samc_obj = samc(res_data, abs_data, model = model)
 #'
 #' # The same function written for many edges at once, which gives the same
@@ -205,7 +212,7 @@ methods::setOldClass(c("samc_model", "list"))
 #'     res = layers[[1]]
 #'     2 / ((res[edge$from_cell] + res[edge$to_cell]) * edge$distance)
 #' }
-#' model = rw_model(fun = inv_mean_vec, kernel = 8, symmetric = TRUE, vectorized = TRUE)
+#' model = .rw_model(fun = inv_mean_vec, kernel = 8, symmetric = TRUE, vectorized = TRUE)
 #' samc_vec = samc(res_data, abs_data, model = model)
 #' all.equal(samc_obj$p_matrix, samc_vec$p_matrix)
 #'
@@ -219,13 +226,13 @@ methods::setOldClass(c("samc_model", "list"))
 #'     res = layers[[1]]
 #'     args$weights[edge$kernel_index] / mean(c(res[edge$from_cell], res[edge$to_cell]))
 #' }
-#' model = rw_model(fun = weighted, kernel = 4, args = list(weights = weights))
+#' model = .rw_model(fun = weighted, kernel = 4, args = list(weights = weights))
 #' model$symmetric
 #' samc_obj = samc(res_data, abs_data, model = model)
 #'
-#' @export
+#' @noRd
 
-rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric = NULL, vectorized = FALSE) {
+.rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric = NULL, vectorized = FALSE) {
     .check_rw_dots(...length(), names(substitute(list(...)))[-1])
 
     if (!is.function(fun) && .is_single_string(fun) && fun %in% .rw_funs) {
@@ -241,7 +248,7 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
 }
 
 
-#' Check that the `...` of `rw_model()` is empty
+#' Check that the `...` of `.rw_model()` is empty
 #'
 #' Named arguments in `...` are reported by name, with a hint for the list form
 #' names `dir` and `sym`. Unnamed arguments are reported as arguments that must
@@ -256,16 +263,16 @@ rw_model = function(fun = "1/mean(x)", kernel = 8, args = list(), ..., symmetric
     nms = nms[!is.na(nms) & nzchar(nms)]
 
     hints = character(0)
-    if ("dir" %in% nms) hints = c(hints, "`dir` is called `kernel` in `rw_model()`")
-    if ("sym" %in% nms) hints = c(hints, "`sym` is called `symmetric` in `rw_model()`")
+    if ("dir" %in% nms) hints = c(hints, "`dir` is called `kernel` in `.rw_model()`")
+    if ("sym" %in% nms) hints = c(hints, "`sym` is called `symmetric` in `.rw_model()`")
     if (length(hints) > 0)
         stop(paste(hints, collapse = "; "), call. = FALSE)
 
     unknown = nms[!(nms %in% c("dir", "sym"))]
     if (length(unknown) > 0)
-        stop(paste("Unknown argument in `rw_model()`:", paste(unknown, collapse = ", ")), call. = FALSE)
+        stop(paste("Unknown argument in `.rw_model()`:", paste(unknown, collapse = ", ")), call. = FALSE)
 
-    stop("Arguments after `args` in `rw_model()` must be named: `symmetric`, `vectorized`", call. = FALSE)
+    stop("Arguments after `args` in `.rw_model()` must be named: `symmetric`, `vectorized`", call. = FALSE)
 }
 
 

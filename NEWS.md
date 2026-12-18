@@ -1,13 +1,5 @@
 # samc (development version)
 
-## New features
-
-- New `rw_model()` function to create random walk models for the `model` argument of `samc()`. It validates its arguments when it is called. The `kernel` argument (4 or 8) sets the neighbors of each cell.
-  - A user defined transition function given to `rw_model()` has the form `function(edge, layers, args)` and is called once for each edge, and the value it returns is used as the transition value of the edge. `edge` describes the edge (`from_cell`, `to_cell`, `row_offset`, `col_offset`, `kernel_index`, `weight`, and `distance`; `weight` is the value of the kernel for the neighbor, and the returned value is not scaled by `weight` or `distance`), `layers` holds the values of `data` in cell order, and `args` is a list of user data, given to `rw_model()`, that is passed to the function unchanged.
-  - `vectorized` must be given by name, applies only to user defined functions, and defaults to `FALSE`. With `vectorized = TRUE`, the function is called with many edges at once: each element of `edge` is a vector with one value per edge, and the function returns a numeric vector with one value per edge, where the value of each edge depends only on that edge. This gives the same transition values and builds the transition matrix faster. `samc()` gives an error if the result does not have one numeric value per edge, or if a sample of edges recalculated one at a time gives different values.
-  - `symmetric` must be given by name, applies only to user defined functions, and defaults to `FALSE`. The symmetry of a named function is fixed, and giving `symmetric` with a named function is an error. In the list form, the argument is `sym`; it is optional for all model types and defaults to `FALSE`, and giving it with a named function gives a warning that it has no effect and should be removed.
-  - Lists such as `list(fun = "1/mean(x)", dir = 8)` are still accepted by `samc()`, but are considered deprecated and may be removed in the future. A user defined function in a list keeps the form `function(x)`. For random walk models, a list is converted to a model object with `dir` as the `kernel`; for a named function, this is the same object as the equivalent `rw_model()` call.
-
 ## Bug fixes
 
 - `samc()` objects created from P matrices (`matrix` or `dgCMatrix` inputs) shared a single internal cache, so metrics for a later object could silently reuse the solver setup from an earlier one and return wrong results. Each object now gets its own cache.
@@ -32,6 +24,8 @@
 
 ## Other changes
 
+- The `sym` model argument is now optional and defaults to `FALSE`. It only applies to user defined functions; the symmetry of a named function is fixed, and giving `sym` with a named function gives a warning that it has no effect.
+- Internal groundwork for a new way of creating models. Random walk model lists are now validated and converted to an internal model object, which is stored in the `model` slot of the `samc` object. Results are unchanged.
 - An unsupported named `fun` in the `model` list (for example `"x[2]"`, which is only supported by SSF models, for an RW model) is now reported by `samc()` before any other processing, with a message naming `fun` and the supported names. A `fun` that is not a function or a single string now gives an error naming `fun`.
 - Calculating transition values for the built-in transition functions is faster when creating RW, SSF, and CRW `samc()` objects. As part of this change, custom transition functions are now called in a different order (by direction, then by cell, instead of by cell, then by direction). Results are unchanged unless the function has side effects; for example, a function that uses random numbers will give different results than previous versions for the same seed.
 - Creating RW, SSF, and CRW `samc()` objects from rasters is substantially faster and uses less memory, especially for large rasters. The transition matrix is now built in strips of raster rows instead of cell by cell. Results are unchanged.
