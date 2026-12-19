@@ -67,6 +67,41 @@
 }
 
 
+#' Tiles of a raster
+#'
+#' Split a raster of `nrows` x `ncols` cells into tiles of `tile_rows` rows and
+#' `tile_cols` columns. Both sizes are clamped to the raster (`1:nrows` and
+#' `1:ncols`); the tiles of the last row and column of tiles are smaller when
+#' the sizes do not divide the raster evenly.
+#'
+#' Returns an integer matrix with one row per tile, in rows of tiles from top
+#' to bottom and from left to right within a row of tiles. The columns are the
+#' first and last raster row (`r1`, `r2`) and column (`c1`, `c2`) of the tile,
+#' and of the tile plus a one cell halo on each side where those rows and
+#' columns exist (`ra`, `rb`, `ca`, `cb`). The halo ranges stop at the map
+#' edges; they do not wrap.
+#'
+#' @noRd
+.tiles = function(nrows, ncols, tile_rows, tile_cols) {
+    nrows = as.integer(nrows)
+    ncols = as.integer(ncols)
+    tile_rows = as.integer(max(1, min(tile_rows, nrows)))
+    tile_cols = as.integer(max(1, min(tile_cols, ncols)))
+
+    r1 = seq.int(1L, nrows, by = tile_rows)
+    r2 = pmin(r1 + tile_rows - 1L, nrows)
+    c1 = seq.int(1L, ncols, by = tile_cols)
+    c2 = pmin(c1 + tile_cols - 1L, ncols)
+
+    ri = rep(seq_along(r1), each = length(c1))
+    ci = rep(seq_along(c1), times = length(r1))
+
+    cbind(r1 = r1[ri], r2 = r2[ri], c1 = c1[ci], c2 = c2[ci],
+          ra = pmax(1L, r1 - 1L)[ri], rb = pmin(nrows, r2 + 1L)[ri],
+          ca = pmax(1L, c1 - 1L)[ci], cb = pmin(ncols, c2 + 1L)[ci])
+}
+
+
 #' Neighbor cells within a slab
 #'
 #' For destination cells at slab rows `drow` and columns `dcol`, the slab cell
@@ -126,23 +161,36 @@
 #' An internal function for creating the matrix for RW and SSF samc objects.
 #' States are the non-NA cells of the map, numbered in cell order.
 #'
-#' The matrix is built in strips of whole raster rows. This function does all
-#' of the raster access and bookkeeping; each strip is handed to `.rw_block()`
-#' as plain vectors, and the finished slab of the CSC arrays it returns is
-#' copied into the preallocated result.
+#' The matrix is built in rectangular tiles of the raster (see `.tiles()`).
+#' This function does all of the raster access and bookkeeping; each tile is
+#' handed to `.rw_block()` as plain vectors, with a one cell halo on each side
+#' (on a global lonlat raster, the halo column at the map edge is taken from
+#' the other side of the map), and the CSC columns it returns are copied into
+#' the preallocated result.
+#'
+#' Full width tiles cover a contiguous range of matrix columns, so their
+#' columns are appended in order and the column pointers follow from the
+#' returned counts. Otherwise a tile's columns are not contiguous, so the
+#' number of entries of every column is counted before the build (a scan of
+#' the transition values in strips of whole rows), giving the column pointers
+#' up front, and each tile's entries are written straight to their columns.
 #'
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
 #' @param model The model. Uses `name`, `fun`, the number of neighbors, `args` (`NULL` for SSF lists), and for
 #' SSF, `ssc`
-#' @param block_cells Approximate number of destination cells per strip (whole
-#' rows, at least one). The strip temporaries are about 1 kB per cell at
+#' @param tile_rows,tile_cols Tile height and width in cells, clamped to the
+#' raster. `tile_cols = NULL` is the full raster width; `tile_rows = NULL` is
+#' `block_cells %/% tile_cols` (at least one).
+#' @param block_cells Approximate number of cells per block: the default tile
+#' size, the strip size of the scans, and twice the number of tile cells
+#' between garbage collections. The tile temporaries are about 1 kB per cell at
 #' `dir = 8`.
 #'
 #' @return A dgCMatrix
 #' @noRd
-.rw = function(x, absorption, fidelity, model, block_cells = 2e4) {
+.rw = function(x, absorption, fidelity, model, tile_rows = NULL, tile_cols = NULL, block_cells = 2e4) {
     dir = as.integer(.model_dir(model))
 
     if (model$name == "RW") {
@@ -158,15 +206,28 @@
     row_tr = as.numeric(ncols) * dir # tr values per raster row (double, so that tr indices can't overflow)
     nb = .nb_steps(dir)
     wrap = isTRUE(terra::is.lonlat(x, global = TRUE))
+
+    tile_cols = if (is.null(tile_cols)) ncols else as.integer(max(1, min(tile_cols, ncols)))
+    if (is.null(tile_rows)) tile_rows = max(1, block_cells %/% tile_cols)
+    tiles = .tiles(nrows, ncols, tile_rows, tile_cols)
+    full = tile_cols == ncols # every tile is full width
+
     strips = .strips(nrows, block_cells %/% ncols)
 
     # State numbers (1-based in cell order, 0 for NA cells), and the number of non-zeros: a diagonal entry per state
-    # plus an entry per transition value out of a state. The count is exact, since transition values are NA wherever
-    # the destination is NA or off the map (see .tr_vals()). A blocked scan rather than terra::cells(), which reads the
-    # whole raster at once.
+    # plus an entry per transition value out of a state. Transition values are NA wherever the destination is NA or
+    # off the map (see .tr_vals()). A blocked scan rather than terra::cells(), which reads the whole raster at once.
+    #
+    # For full width tiles, the count is an upper bound: transition values out of a state with a non-finite
+    # 1 - fidelity - absorption give no entry, and the arrays are trimmed after the build. Otherwise, the count of
+    # each destination cell (`cnt`, in cell order) is exact, since it gives the column pointers.
     state = integer(nrows * ncols)
     nstates = 0L
     nnz = 0
+    if (!full) {
+        cnt = integer(nrows * ncols)
+        nb_off = .nb_offsets(x, dir)
+    }
     for (s in seq_len(nrow(strips))) {
         r1 = strips[s, "r1"]
         r2 = strips[s, "r2"]
@@ -174,59 +235,136 @@
         valid = !is.na(terra::values(x, mat = FALSE, row = r1, nrows = r2 - r1 + 1L))
         k = sum(valid)
         if (k > 0L) {
-            state[((r1 - 1L) * ncols + 1L):(r2 * ncols)][valid] = nstates + seq_len(k)
+            cells = ((r1 - 1L) * ncols + 1L):(r2 * ncols)
+            state[cells][valid] = nstates + seq_len(k)
 
-            # Transition values of the block, less those out of NA cells
-            t0 = (r1 - 1) * row_tr
-            na_tr = t0 + rep((which(!valid) - 1) * dir, each = dir) + seq_len(dir)
-            nnz = nnz + k + sum(!is.na(tr[(t0 + 1):(r2 * row_tr)])) - sum(!is.na(tr[na_tr]))
+            if (full) {
+                # Transition values of the block, less those out of NA cells
+                t0 = (r1 - 1) * row_tr
+                na_tr = t0 + rep((which(!valid) - 1) * dir, each = dir) + seq_len(dir)
+                nnz = nnz + k + sum(!is.na(tr[(t0 + 1):(r2 * row_tr)])) - sum(!is.na(tr[na_tr]))
+            } else {
+                # The diagonal entry of each state, and an entry in the destination cell of each transition value out
+                # of a state with a finite 1 - fidelity - absorption. The destination is the source plus the cell
+                # offset of the step (see .nb_offsets()); for a fixed step, no two sources share a destination.
+                cnt[cells] = cnt[cells] + valid
+                fid = terra::values(fidelity, mat = FALSE, row = r1, nrows = r2 - r1 + 1L)
+                abs = terra::values(absorption, mat = FALSE, row = r1, nrows = r2 - r1 + 1L)
+                src = cells[valid & is.finite(1 - fid - abs)]
+                scol = (src - 1L) %% ncols + 1L
+                t0 = (src - 1) * dir
+                for (j in seq_len(dir)) {
+                    ok = !is.na(tr[t0 + j])
+                    d = src[ok] + nb_off[scol[ok], j]
+                    cnt[d] = cnt[d] + 1L
+                }
+                rm(fid, abs, src, scol, t0, ok, d)
+            }
         }
         nstates = nstates + k
     }
     rm(valid)
+
+    if (!full) {
+        if (length(cnt) != length(state)) {
+            stop("Unexpected number of matrix entries in .rw(). Please report with a minimum reproducible example.",
+                call. = FALSE)
+        }
+        cnt = cnt[state != 0L]
+        nnz = sum(as.numeric(cnt))
+    }
     if (nnz > .Machine$integer.max) stop("Too many non-zero entries for a dgCMatrix", call. = FALSE)
 
     invisible(gc(full = FALSE)) # drop the scan garbage before the large allocations
 
     mat_x = numeric(nnz)
     mat_i = integer(nnz)
-    mat_p = integer(nstates + 1L)
-    pos = 0L # entries written so far
-    col_pos = 0L # columns (states) written so far
+    if (full) {
+        mat_p = integer(nstates + 1L)
+    } else {
+        mat_p = c(0L, cumsum(cnt))
+        rm(cnt)
+    }
+    pos = 0L # entries written so far (full width tiles)
+    col_pos = 0L # columns (states) written so far (full width tiles)
+    since_gc = 0 # destination cells built since the last garbage collection
 
-    for (s in seq_len(nrow(strips))) {
-        r1 = strips[s, "r1"]
-        r2 = strips[s, "r2"]
-        ra = strips[s, "ra"]
-        rb = strips[s, "rb"]
+    for (t in seq_len(nrow(tiles))) {
+        r1 = tiles[t, "r1"]
+        r2 = tiles[t, "r2"]
+        c1 = tiles[t, "c1"]
+        c2 = tiles[t, "c2"]
+        ra = tiles[t, "ra"]
+        rb = tiles[t, "rb"]
+        ca = tiles[t, "ca"]
+        cb = tiles[t, "cb"]
+
+        # Halo columns taken from the other side of the map
+        wl = wrap && c1 == 1L
+        wr = wrap && c2 == ncols
+
+        if (ca == 1L && cb == ncols && !wl && !wr) {
+            # Whole raster rows, contiguous in cell order
+            nw = ncols
+            slab_tr = tr[((ra - 1) * row_tr + 1):(rb * row_tr)]
+            slab_state = state[((ra - 1L) * ncols + 1L):(rb * ncols)]
+        } else {
+            slab_cols = c(if (wl) ncols, ca:cb, if (wr) 1L)
+            nw = length(slab_cols)
+            cells = rep((ra:rb - 1L) * ncols, each = nw) + slab_cols
+            slab_tr = tr[rep((cells - 1) * dir, each = dir) + seq_len(dir)]
+            slab_state = state[cells]
+            rm(cells)
+        }
 
         blk = .rw_block(
-            tr = tr[((ra - 1) * row_tr + 1):(rb * row_tr)],
-            fid = terra::values(fidelity, mat = FALSE, row = ra, nrows = rb - ra + 1L),
-            abs = terra::values(absorption, mat = FALSE, row = ra, nrows = rb - ra + 1L),
-            state = state[((ra - 1L) * ncols + 1L):(rb * ncols)],
-            ncols = ncols,
+            tr = slab_tr,
+            fid = .slab_vals(fidelity, ra, rb, ca, cb, wl, wr),
+            abs = .slab_vals(absorption, ra, rb, ca, cb, wl, wr),
+            state = slab_state,
+            ncols = nw,
             dest_rows = c(r1, r2) - ra + 1L,
+            dest_cols = c(c1, c2) - ca + 1L + wl,
             dr = nb$dr,
-            dc = nb$dc,
-            wrap = wrap)
+            dc = nb$dc)
+        rm(slab_tr, slab_state)
 
         m = length(blk$x)
-        if (m > 0L) {
-            idx = pos + seq_len(m)
+        if (full) {
+            if (m > 0L) {
+                idx = pos + seq_len(m)
+                mat_x[idx] = blk$x
+                mat_i[idx] = blk$i
+            }
+            ns = length(blk$p)
+            mat_p[col_pos + 1L + seq_len(ns)] = pos + cumsum(blk$p)
+            pos = pos + m
+            col_pos = col_pos + ns
+        } else if (m > 0L) {
+            start = mat_p[blk$j]
+            if (any(mat_p[blk$j + 1L] - start != blk$p)) {
+                stop("Unexpected number of matrix entries in .rw(). Please report with a minimum reproducible example.",
+                    call. = FALSE)
+            }
+
+            # Each entry goes to the start of its column plus its place within the column
+            idx = rep(start - (cumsum(blk$p) - blk$p), blk$p) + seq_len(m)
             mat_x[idx] = blk$x
             mat_i[idx] = blk$i
+            rm(start)
         }
-        ns = length(blk$p)
-        mat_p[col_pos + 1L + seq_len(ns)] = pos + cumsum(blk$p)
-        pos = pos + m
-        col_pos = col_pos + ns
         rm(blk)
 
-        invisible(gc(full = FALSE))
+        # Collect the tile garbage once the tiles since the last collection have half a block of cells: after
+        # every tile of the default size, and less often for small tiles
+        since_gc = since_gc + as.numeric(r2 - r1 + 1L) * (c2 - c1 + 1L)
+        if (since_gc >= block_cells / 2) {
+            invisible(gc(full = FALSE))
+            since_gc = 0
+        }
     }
 
-    if (pos < nnz) {
+    if (full && pos < nnz) {
         length(mat_x) = pos
         length(mat_i) = pos
     }
@@ -235,42 +373,67 @@
 }
 
 
+#' Values of a slab of a raster
+#'
+#' The values of the cells of raster rows `ra:rb` and columns `ca:cb`,
+#' row-major, with the last raster column added on the left (`wl`) and the
+#' first raster column added on the right (`wr`): the halo columns of a tile at
+#' the edge of a global lonlat raster.
+#'
+#' @noRd
+.slab_vals = function(r, ra, rb, ca, cb, wl, wr) {
+    nh = rb - ra + 1L
+    v = terra::values(r, mat = FALSE, row = ra, nrows = nh, col = ca, ncols = cb - ca + 1L)
+
+    if (wl || wr) {
+        ncols = terra::ncol(r)
+        v = matrix(v, ncol = nh)
+        if (wl) v = rbind(terra::values(r, mat = FALSE, row = ra, nrows = nh, col = ncols, ncols = 1L), v)
+        if (wr) v = rbind(v, terra::values(r, mat = FALSE, row = ra, nrows = nh, col = 1L, ncols = 1L))
+        dim(v) = NULL
+    }
+
+    v
+}
+
+
 #' RW matrix block
 #'
-#' Build one slab of the RW/SSF matrix: the CSC columns of the destination
-#' cells of a strip. Takes only plain data and does no raster access, so that
-#' it can be ported to C++ or used on standalone tiles.
+#' Build the CSC columns of the RW/SSF matrix for the destination cells of one
+#' tile. Takes only plain data and does no raster access, so that it can be
+#' ported to C++ or used on standalone tiles.
 #'
-#' The caller supplies a slab of `nh` rows of `ncols` cells, row-major (cell
-#' order). The destinations are the cells of slab rows
-#' `dest_rows[1]:dest_rows[2]`. Entries come from the neighbors of the
-#' destinations, so the slab must include a one row halo: every map row within
-#' one row of the destination rows. Slab rows beyond the first and last are
-#' treated as off the map, and so are columns beyond the first and last unless
-#' `wrap` is set.
+#' The caller supplies a slab of `nh` rows of `ncols` cells, row-major. The
+#' destinations are the cells of slab rows `dest_rows[1]:dest_rows[2]` and
+#' columns `dest_cols[1]:dest_cols[2]`. Entries come from the neighbors of the
+#' destinations, so the slab must include a one cell halo: every map row and
+#' column within one cell of the destinations. Cells beyond the slab are
+#' treated as off the map. A halo column may come from anywhere on the map
+#' (e.g. the other side of a global lonlat raster), so the slab is in cell
+#' order except possibly across its first and last columns.
 #'
-#' @param tr Transition values of the slab cells, `dir` per cell, in cell order
+#' @param tr Transition values of the slab cells, `dir` per cell, in slab order
 #' and the direction order of `dr`/`dc` (as from `.tr_vals()`). NA where there
 #' is no transition.
 #' @param fid,abs Fidelity and absorption of the slab cells
 #' @param state Integer state number of each slab cell, 0 if the cell is not a
 #' state. These are the (1-based) matrix row and column numbers, so they can be
-#' global. They must be ascending in cell order (wrapped columns excepted) for
+#' global. They must be ascending in slab order, halo columns excepted, for
 #' the row indices of each column to come out sorted.
 #' @param ncols Number of slab columns
-#' @param dest_rows First and last destination row, as slab rows
+#' @param dest_rows,dest_cols First and last destination row and column, as
+#' slab rows and columns
 #' @param dr,dc Integer row and column steps from a cell to its neighbors, in
 #' ascending cell order and with every step's opposite included (see
 #' `.nb_steps()`)
-#' @param wrap Whether the first and last slab columns are neighbors (global
-#' lonlat raster)
 #'
-#' @return A list with the slab of the CSC arrays for the destination cells
-#' that are states (`state != 0`), in cell order: `p`, the number of entries in
-#' each column (integer); `i`, the row indices, 0-based (`state - 1`); and `x`,
-#' the values. Within each column the row indices are ascending.
+#' @return A list with the CSC columns of the destination cells that are
+#' states (`state != 0`), in slab order: `j`, the column (state) numbers;
+#' `p`, the number of entries in each column (integer); `i`, the row indices,
+#' 0-based (`state - 1`); and `x`, the values. Within each column the row
+#' indices are ascending.
 #' @noRd
-.rw_block = function(tr, fid, abs, state, ncols, dest_rows, dr, dc, wrap) {
+.rw_block = function(tr, fid, abs, state, ncols, dest_rows, dest_cols, dr, dc) {
     dir = length(dr)
     nh = length(state) %/% ncols
 
@@ -286,22 +449,24 @@
         rs = rs + t
     }
 
-    dest = ((dest_rows[1] - 1L) * ncols + 1L):(dest_rows[2] * ncols)
+    dcols = dest_cols[1]:dest_cols[2]
+    ndc = length(dcols)
+    drow = rep(dest_rows[1]:dest_rows[2], each = ndc)
+    dcol = rep(dcols, length.out = length(drow))
+    dest = if (ndc == ncols) ((dest_rows[1] - 1L) * ncols + 1L):(dest_rows[2] * ncols) else (drow - 1L) * ncols + dcol
     n = length(dest)
-    drow = rep(dest_rows[1]:dest_rows[2], each = ncols)
-    dcol = rep(seq_len(ncols), length.out = n)
 
     # Gather by destination: the column of a destination has an entry for each neighbor k that is a source, using
     # the neighbor's transition value in the opposite direction, opp[k]. The first h neighbors come before the
     # destination in cell order, so with the diagonal entry in slot h + 1 the dir + 1 slots of a column are in
-    # ascending row order (except for wrapped columns, sorted below).
+    # ascending row order (except next to halo columns, sorted below).
     opp = match(paste(-dr, -dc), paste(dr, dc))
     h = sum(dr < 0L | (dr == 0L & dc < 0L))
 
     slot_x = matrix(NA_real_, dir + 1L, n) # values, one column per destination
     slot_i = matrix(NA_integer_, dir + 1L, n) # row numbers (source states), NA for no entry
     for (k in seq_len(dir)) {
-        q = .slab_nb(drow, dcol, dr[k], dc[k], nh, ncols, wrap)
+        q = .slab_nb(drow, dcol, dr[k], dc[k], nh, ncols, FALSE)
         tq = tr[(q - 1L) * dir + opp[k]]
         iq = state[q]
         iq[is.na(tq) | is.na(vals[q])] = NA
@@ -313,10 +478,11 @@
     slot_x[h + 1L, ] = 1 - fid[dest]
     slot_i[h + 1L, ] = state[dest]
 
-    # On a global raster the W/E neighbors of the first/last column are on the other side of the map, out of cell
-    # order
-    if (wrap) {
-        wc = which(dcol == 1L | dcol == ncols)
+    # Destination columns next to a halo column, whose neighbors in that column (NW/W/SW or NE/E/SE) may be out of
+    # cell order
+    sc = c(if (dest_cols[1] > 1L) dest_cols[1], if (dest_cols[2] < ncols) dest_cols[2])
+    if (length(sc) > 0L) {
+        wc = which(dcol %in% sc)
         s = .sort_slots(slot_x[, wc, drop = FALSE], slot_i[, wc, drop = FALSE])
         slot_x[, wc] = s$x
         slot_i[, wc] = s$i
@@ -330,7 +496,7 @@
     rm(slot_x)
     i = slot_i[keep] - 1L
 
-    list(p = p, i = i, x = x)
+    list(j = state[dest][is_col], p = p, i = i, x = x)
 }
 
 

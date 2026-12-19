@@ -1,0 +1,200 @@
+# Copyright (c) 2024 Andrew Marx. All rights reserved.
+# Licensed under AGPLv3.0. See LICENSE file in the project root for details.
+
+# Tests for the tiled build of the RW/SSF matrix: .tiles(), and .rw() giving
+# the same matrix for every tile size
+
+
+test_that(".tiles() covers every cell exactly once", {
+    for (shape in list(c(1, 1), c(1, 9), c(8, 1), c(8, 9), c(11, 17))) {
+        nr = shape[1]
+        nc = shape[2]
+        for (tr in c(1, 2, 3, 5, 8, 50)) {
+            for (tc in c(1, 2, 4, 7, 9, 50)) {
+                tl = .tiles(nr, nc, tr, tc)
+                expect_true(is.integer(tl))
+
+                hits = matrix(0L, nr, nc)
+                for (t in seq_len(nrow(tl))) {
+                    rows = tl[t, "r1"]:tl[t, "r2"]
+                    cols = tl[t, "c1"]:tl[t, "c2"]
+                    hits[rows, cols] = hits[rows, cols] + 1L
+                }
+                expect_true(all(hits == 1L))
+            }
+        }
+    }
+})
+
+test_that(".tiles() handles sizes that do not divide the raster", {
+    tl = .tiles(7, 10, 3, 4)
+
+    expect_identical(colnames(tl), c("r1", "r2", "c1", "c2", "ra", "rb", "ca", "cb"))
+    expect_identical(nrow(tl), 9L)
+
+    # Rows of tiles from top to bottom, left to right within a row
+    expect_identical(unname(tl[, "r1"]), rep(c(1L, 4L, 7L), each = 3))
+    expect_identical(unname(tl[, "r2"]), rep(c(3L, 6L, 7L), each = 3))
+    expect_identical(unname(tl[, "c1"]), rep(c(1L, 5L, 9L), 3))
+    expect_identical(unname(tl[, "c2"]), rep(c(4L, 8L, 10L), 3))
+})
+
+test_that(".tiles() clamps the tile sizes to the raster", {
+    expect_identical(.tiles(5, 6, 100, 100), .tiles(5, 6, 5, 6))
+    expect_identical(.tiles(5, 6, 0, 0), .tiles(5, 6, 1, 1))
+
+    tl = .tiles(5, 6, 100, 100)
+    expect_identical(nrow(tl), 1L)
+    expect_identical(unname(tl[1, ]), c(1L, 5L, 1L, 6L, 1L, 5L, 1L, 6L))
+
+    # Full width tiles match the strips of whole rows
+    tl = .tiles(10, 6, 3, 6)
+    st = .strips(10, 3)
+    expect_identical(tl[, c("r1", "r2", "ra", "rb")], st)
+    expect_true(all(tl[, "c1"] == 1L & tl[, "c2"] == 6L & tl[, "ca"] == 1L & tl[, "cb"] == 6L))
+})
+
+test_that(".tiles() halo ranges stop at the map edges", {
+    tl = .tiles(7, 10, 3, 4)
+
+    tu = unname(tl)
+    expect_identical(tu[, 5], pmax(1L, tu[, 1] - 1L))
+    expect_identical(tu[, 6], pmin(7L, tu[, 2] + 1L))
+    expect_identical(tu[, 7], pmax(1L, tu[, 3] - 1L))
+    expect_identical(tu[, 8], pmin(10L, tu[, 4] + 1L))
+
+    # Corner tiles
+    expect_identical(unname(tl[1, c("ra", "rb", "ca", "cb")]), c(1L, 4L, 1L, 5L))
+    expect_identical(unname(tl[9, c("ra", "rb", "ca", "cb")]), c(6L, 7L, 8L, 10L))
+
+    # Single cell tiles
+    tl = .tiles(3, 3, 1, 1)
+    expect_identical(unname(tl[5, ]), c(2L, 2L, 2L, 2L, 1L, 3L, 1L, 3L))
+    expect_identical(unname(tl[1, ]), c(1L, 1L, 1L, 1L, 1L, 2L, 1L, 2L))
+    expect_identical(unname(tl[9, ]), c(3L, 3L, 3L, 3L, 2L, 3L, 2L, 3L))
+})
+
+
+# Rasters for the .rw() comparisons
+
+tiles_rast = function(m, ext = NULL, crs = "local") {
+    if (is.null(ext)) ext = terra::ext(0, ncol(m), 0, nrow(m))
+    terra::rast(m, extent = ext, crs = crs)
+}
+
+tiles_layers = function(res) {
+    nr = nrow(res)
+    nc = ncol(res)
+    abs = matrix(seq(0.001, 0.05, length.out = nr * nc), nr, nc)
+    fid = matrix(rev(seq(0, 0.3, length.out = nr * nc)), nr, nc)
+    abs[is.na(res)] = NA
+    fid[is.na(res)] = NA
+    list(res = res, abs = abs, fid = fid)
+}
+
+# A non-symmetric function with some one way missing edges
+tiles_asym = function(edge, layers, args) {
+    res = layers[[1]]
+    v = (res[edge$from_cell] + 2 * res[edge$to_cell] + edge$row_offset + 0.5 * edge$col_offset) / edge$distance
+    if (edge$from_cell %% 7 == 3 && edge$col_offset == 1) v = NA
+    v
+}
+
+# The same function, vectorized over the edges of a call
+tiles_asym_vec = function(edge, layers, args) {
+    res = layers[[1]]
+    v = (res[edge$from_cell] + 2 * res[edge$to_cell] + edge$row_offset + 0.5 * edge$col_offset) / edge$distance
+    v[edge$from_cell %% 7 == 3 & edge$col_offset == 1] = NA
+    v
+}
+
+tiles_global = terra::ext(-180, 180, -90, 90)
+
+# 9 x 8 with NA blocks, a whole NA row (row 3), and a whole NA column (column 5)
+tiles_res = baselist$res * masklist$mask4
+tiles_res[3, ] = NA
+tiles_res[, 5] = NA
+
+# 6 x 7 with NA cells on the map edges
+tiles_res_edges = matrix(seq(1, 5, length.out = 42), 6, 7)
+tiles_res_edges[c(1, 6), 3] = NA
+tiles_res_edges[2, c(1, 7)] = NA
+
+# Data cells with NA fidelity, so that 1 - fidelity - absorption is not finite: in the interior, on the map
+# edges, and next to NA cells
+tiles_layers_fid_na = tiles_layers(tiles_res)
+tiles_layers_fid_na$fid[c(1, 13, 20, 41, 72)] = NA
+tiles_layers_fid_na$fid[!is.na(tiles_res)][c(10, 30)] = NA
+
+tiles_cases = list(
+    list(name = "RW with NA cells, rows and columns", dirs = c(4, 8),
+         layers = tiles_layers(tiles_res), model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "SSF",
+         layers = tiles_layers(baselist$res * masklist$mask2), model = function(dir) list(name = "SSF", fun = "x[2]", dir = dir, ssc = 1.5)),
+    list(name = "non-symmetric function",
+         layers = tiles_layers(tiles_res), model = function(dir) .rw_model(fun = tiles_asym, kernel = dir, symmetric = FALSE)),
+    list(name = "vectorized non-symmetric function",
+         layers = tiles_layers(tiles_res), model = function(dir) .rw_model(fun = tiles_asym_vec, kernel = dir, symmetric = FALSE, vectorized = TRUE)),
+    list(name = "NA fidelity at data cells", dirs = c(4, 8),
+         layers = tiles_layers_fid_na, model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "global lonlat", dirs = c(4, 8),
+         layers = tiles_layers(tiles_res_edges), model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "global lonlat non-symmetric",
+         layers = tiles_layers(tiles_res_edges), model = function(dir) .rw_model(fun = tiles_asym, kernel = dir, symmetric = FALSE),
+         ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "regional lonlat",
+         layers = tiles_layers(tiles_res_edges), model = function(dir) list(fun = "1/mean(x)", dir = dir),
+         ext = terra::ext(-20, 20, 30, 60), crs = "EPSG:4326"),
+    list(name = "one row",
+         layers = tiles_layers(matrix(c(1, 2, NA, 4, 5, 6), 1)), model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "one column",
+         layers = tiles_layers(matrix(c(1, 2, NA, 4, 5, 6), ncol = 1)), model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "two columns, global lonlat", dirs = c(4, 8),
+         layers = tiles_layers(matrix(1:8, 4)), model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326")
+)
+
+# Tile sizes: single cells, single rows and columns, sizes that do not divide
+# the rasters, and sizes larger than the rasters. Each .rw() call collects
+# garbage at least once, so the grid is kept small.
+for (cs in tiles_cases) {
+    for (dir in if (is.null(cs$dirs)) 8 else cs$dirs) {
+        test_that(paste0(".rw() gives the same matrix for every tile size: ", cs$name, ", dir = ", dir), {
+            crs = if (is.null(cs$crs)) "local" else cs$crs
+            x = tiles_rast(cs$layers$res, cs$ext, crs)
+            abs = tiles_rast(cs$layers$abs, cs$ext, crs)
+            fid = tiles_rast(cs$layers$fid, cs$ext, crs)
+            model = .validate_model(cs$model(dir), "direct")
+            nc = terra::ncol(x)
+
+            ref = .rw(x, abs, fid, model)
+            expect_s4_class(ref, "dgCMatrix")
+            expect_identical(ref@Dim, rep(as.integer(sum(!is.na(cs$layers$res))), 2))
+
+            for (tr in c(1, 2, 100)) {
+                for (tc in c(1, 3, 100)) {
+                    expect_identical(.rw(x, abs, fid, model, tile_rows = tr, tile_cols = tc), ref,
+                                     label = paste0("tile_rows = ", tr, ", tile_cols = ", tc))
+                }
+            }
+
+            # Scans in strips of two rows, with full width and narrow tiles
+            expect_identical(.rw(x, abs, fid, model, tile_rows = 2, block_cells = 2 * nc), ref)
+            expect_identical(.rw(x, abs, fid, model, tile_cols = 2, block_cells = 2 * nc), ref)
+        })
+    }
+}
+
+test_that(".rw() clamps oversized tile sizes", {
+    x = tiles_rast(tiles_res)
+    abs = tiles_rast(tiles_layers(tiles_res)$abs)
+    fid = tiles_rast(tiles_layers(tiles_res)$fid)
+    model = .validate_model(list(fun = "1/mean(x)", dir = 8), "direct")
+
+    ref = .rw(x, abs, fid, model)
+    expect_no_warning(m <- .rw(x, abs, fid, model, tile_rows = Inf, tile_cols = Inf))
+    expect_identical(m, ref)
+    expect_no_warning(m <- .rw(x, abs, fid, model, tile_rows = 3e9, tile_cols = 3e9))
+    expect_identical(m, ref)
+    expect_no_warning(m <- .rw(x, abs, fid, model, tile_cols = Inf))
+    expect_identical(m, ref)
+})
