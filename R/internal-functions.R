@@ -508,23 +508,39 @@
 #' than the cells: the (cell, direction) pairs with a finite transition value,
 #' numbered in that order.
 #'
-#' The matrix is built in strips of whole raster rows, as in `.rw()`, with each
-#' strip handed to `.crw_block()`.
+#' The matrix is built in rectangular tiles of the raster (see `.tiles()`), as
+#' in `.rw()`. Each tile is handed to `.crw_block()` with a one cell halo on
+#' each side (on a global lonlat raster, the halo column at the map edge is
+#' taken from the other side of the map) and the global edge number of each
+#' slab cell and direction. The matrix columns of a tile are the edges leaving
+#' its cells.
+#'
+#' Full width tiles cover a contiguous range of edges, so their columns are
+#' appended in order and the column pointers follow from the returned counts;
+#' their edges are numbered on from the number of edges before each raster row.
+#' Otherwise the column pointers are found before the build, from the number
+#' of entries of each column (the same for every edge leaving a cell), and each
+#' tile's entries are written straight to their columns; edges are numbered on
+#' from the number of edges before each cell.
 #'
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
 #' @param model The model list. Uses `fun`, the number of neighbors, `args` (`NULL` for CRW lists), `kappa`, and
 #' `kappa_mode`
-#' @param block_entries Approximate number of entry slots per strip (whole
-#' rows, at least one). A strip has `(dir + 1) * dir` slots per cell.
+#' @param tile_rows,tile_cols Tile height and width in cells, clamped to the
+#' raster. `tile_cols = NULL` is the full raster width; `tile_rows = NULL` is
+#' `block_entries %/% ((dir + 1) * dir * tile_cols)` (at least one).
+#' @param block_entries Approximate number of entry slots per block: the
+#' default tile size, and twice the number of tile slots between garbage
+#' collections. A tile has `(dir + 1) * dir` slots per cell.
 #'
 #' @return A list with the matrix (`tr`, a dgCMatrix), a two column matrix
 #' with the cell and heading of each state (`crw`), the normalized transition
 #' values as a `dir` x cells matrix (`prob`), and the absorption for each state
 #' (`abs`)
 #' @noRd
-.crw = function(x, absorption, fidelity, model, block_entries = 2.5e5) {
+.crw = function(x, absorption, fidelity, model, tile_rows = NULL, tile_cols = NULL, block_entries = 2.5e5) {
     dir = as.integer(.model_dir(model))
     tr = .tr_vals(x, model$fun, dir, args = model$args)
 
@@ -535,6 +551,12 @@
     nb = .nb_steps(dir)
     wrap = isTRUE(terra::is.lonlat(x, global = TRUE))
     kappa_raster = model$kappa_mode == "raster"
+    slots = (dir + 1L) * dir # entry slots per tile cell
+
+    tile_cols = if (is.null(tile_cols)) ncols else as.integer(max(1, min(tile_cols, ncols)))
+    if (is.null(tile_rows)) tile_rows = max(1, block_entries %/% (slots * tile_cols))
+    tiles = .tiles(nrows, ncols, tile_rows, tile_cols)
+    full = tile_cols == ncols # every tile is full width
 
     # Cosine of the turn angle between each pair of headings, in direction order. The heading of a step is (dc, -dr),
     # i.e. x to the right and y up. The von Mises weights only need the cosine, so the angle itself (the acos() of
@@ -552,10 +574,10 @@
     d = e - (cell - 1L) * dir
     rm(e)
 
-    # Edges before each raster row, so that a strip can number its edges from its own slab of tr
-    row_base = c(0L, cumsum(tabulate((cell - 1L) %/% ncols + 1L, nrows)))
+    # Edges before each raster row (full width tiles)
+    if (full) row_base = c(0L, cumsum(tabulate((cell - 1L) %/% ncols + 1L, nrows)))
 
-    # Number of non-zeros: column (p2, dv) has an entry for each edge into p2 from a cell with entries, plus the
+    # Number of non-zeros: each column (p2, dv) has an entry for each edge into p2 from a cell with entries, plus the
     # diagonal if p2 has entries itself. The whole map is treated as one slab to find where each edge goes.
     from = has_entries[cell]
     src = cell[from]
@@ -563,9 +585,13 @@
     dest = .slab_nb((src - 1L) %/% ncols + 1L, (src - 1L) %% ncols + 1L, nb$dr[dd], nb$dc[dd], nrows, ncols, wrap)
     indeg = tabulate(dest, ncell)
     rm(src, dd, dest)
-    nnz = sum(as.numeric(tabulate(cell, ncell)) * (indeg + has_entries))
+    ecnt = tabulate(cell, ncell) # edges leaving each cell
+    col_cnt = indeg + has_entries # entries in each column of the edges leaving each cell
     rm(indeg)
+    nnz = sum(as.numeric(ecnt) * col_cnt)
     if (nnz > .Machine$integer.max) stop("Too many non-zero entries for a dgCMatrix", call. = FALSE)
+
+    if (full) rm(ecnt, col_cnt)
 
     # The cell (as its index among cells with entries) and direction of each state: filled for the edges of cells
     # with entries, in order, and left as 0 in the remaining rows at the end
@@ -577,56 +603,123 @@
     abs_out = abs_all[terra::cells(x)[crw_map[, 1]]]
     rm(abs_all)
 
+    invisible(gc(full = FALSE)) # drop the scan garbage before the large allocations
+
     mat_x = numeric(nnz)
     mat_i = integer(nnz)
-    mat_p = integer(nedges + 1L)
+    if (full) {
+        mat_p = integer(nedges + 1L)
+    } else {
+        # Column pointers (the edges of each cell are consecutive), and the edges before each cell
+        mat_p = c(0L, cumsum(rep.int(col_cnt, ecnt)))
+        rm(col_cnt)
+        edge_base = cumsum(ecnt) - ecnt
+        rm(ecnt)
+    }
     pos = 0L # entries written so far
     col_pos = 0L # columns (states) written so far
+    since_gc = 0 # entry slots built since the last garbage collection
 
-    strips = .strips(nrows, block_entries %/% ((dir + 1L) * dir * ncols))
-    for (s in seq_len(nrow(strips))) {
-        r1 = strips[s, "r1"]
-        r2 = strips[s, "r2"]
-        ra = strips[s, "ra"]
-        rb = strips[s, "rb"]
+    for (t in seq_len(nrow(tiles))) {
+        r1 = tiles[t, "r1"]
+        r2 = tiles[t, "r2"]
+        c1 = tiles[t, "c1"]
+        c2 = tiles[t, "c2"]
+        ra = tiles[t, "ra"]
+        rb = tiles[t, "rb"]
+        ca = tiles[t, "ca"]
+        cb = tiles[t, "cb"]
 
-        # Edge numbers of the slab cells: NA for non-edges, otherwise counting on from the edges of earlier rows
-        ts = tr[((ra - 1) * row_tr + 1):(rb * row_tr)]
-        ev = is.finite(ts)
-        edge = rep(NA_integer_, length(ts))
-        edge[ev] = row_base[ra] + seq_len(sum(ev))
-        rm(ev)
+        # Halo columns taken from the other side of the map
+        wl = wrap && c1 == 1L
+        wr = wrap && c2 == ncols
+
+        # The transition values of the slab cells, and their edge numbers: NA for non-edges, otherwise counting on
+        # from the edges before the first slab row (full width tiles) or before each slab cell
+        if (ca == 1L && cb == ncols && !wl && !wr) {
+            # Whole raster rows, contiguous in cell order
+            nw = ncols
+            ts = tr[((ra - 1) * row_tr + 1):(rb * row_tr)]
+            ev = is.finite(ts)
+            edge = rep(NA_integer_, length(ts))
+            edge[ev] = (if (full) row_base[ra] else edge_base[(ra - 1L) * ncols + 1L]) + seq_len(sum(ev))
+            rm(ev)
+        } else {
+            slab_cols = c(if (wl) ncols, ca:cb, if (wr) 1L)
+            nw = length(slab_cols)
+            cells = rep((ra:rb - 1L) * ncols, each = nw) + slab_cols
+            ti = rep((cells - 1) * dir, each = dir) + seq_len(dir)
+            ts = tr[ti]
+            if (full) {
+                # Edge numbers of the whole rows of the slab, taken at the slab cells
+                t0 = (ra - 1) * row_tr
+                ev = is.finite(tr[(t0 + 1):(rb * row_tr)])
+                edge = rep(NA_integer_, length(ev))
+                edge[ev] = row_base[ra] + seq_len(sum(ev))
+                edge = edge[ti - t0]
+            } else {
+                # The edges before each cell, plus the rank of the direction among the edges of the cell
+                ev = is.finite(ts)
+                cs = cumsum(ev)
+                edge = rep(edge_base[cells] - c(0L, cs[seq_len(length(cells) - 1L) * dir]), each = dir) + cs
+                edge[!ev] = NA
+                rm(cs)
+            }
+            rm(cells, ti, ev)
+        }
 
         kappa = model$kappa
-        if (kappa_raster) kappa = terra::values(kappa, mat = FALSE, row = ra, nrows = rb - ra + 1L)
+        if (kappa_raster) kappa = .slab_vals(kappa, ra, rb, ca, cb, wl, wr)
 
         blk = .crw_block(
             tr = ts,
             edge = edge,
-            fid = terra::values(fidelity, mat = FALSE, row = ra, nrows = rb - ra + 1L),
-            abs = terra::values(absorption, mat = FALSE, row = ra, nrows = rb - ra + 1L),
+            fid = .slab_vals(fidelity, ra, rb, ca, cb, wl, wr),
+            abs = .slab_vals(absorption, ra, rb, ca, cb, wl, wr),
             kappa = kappa,
             cos_mat = cos_mat,
-            ncols = ncols,
+            ncols = nw,
             dest_rows = c(r1, r2) - ra + 1L,
+            dest_cols = c(c1, c2) - ca + 1L + wl,
             dr = nb$dr,
-            dc = nb$dc,
-            wrap = wrap)
-        rm(ts, edge)
+            dc = nb$dc)
+        rm(ts, edge, kappa)
 
         m = length(blk$x)
-        if (m > 0L) {
-            idx = pos + seq_len(m)
-            mat_x[idx] = blk$x
-            mat_i[idx] = blk$i
-        }
         ns = length(blk$p)
-        mat_p[col_pos + 1L + seq_len(ns)] = pos + cumsum(blk$p)
+        if (full) {
+            if (m > 0L) {
+                idx = pos + seq_len(m)
+                mat_x[idx] = blk$x
+                mat_i[idx] = blk$i
+            }
+            mat_p[col_pos + 1L + seq_len(ns)] = pos + cumsum(blk$p)
+        } else if (ns > 0L) {
+            start = mat_p[blk$j]
+            if (any(mat_p[blk$j + 1L] - start != blk$p)) {
+                stop("Unexpected number of matrix entries in .crw(). Please report with a minimum reproducible example.",
+                    call. = FALSE)
+            }
+
+            # Each entry goes to the start of its column plus its place within the column
+            if (m > 0L) {
+                idx = rep(start - (cumsum(blk$p) - blk$p), blk$p) + seq_len(m)
+                mat_x[idx] = blk$x
+                mat_i[idx] = blk$i
+            }
+            rm(start)
+        }
         pos = pos + m
         col_pos = col_pos + ns
         rm(blk)
 
-        invisible(gc(full = FALSE)) # see .rw()
+        # Collect the tile garbage once the tiles since the last collection have half a block of entry slots: after
+        # every tile of the default size, and less often for small tiles
+        since_gc = since_gc + as.numeric(r2 - r1 + 1L) * (c2 - c1 + 1L) * slots
+        if (since_gc >= block_entries / 2) {
+            invisible(gc(full = FALSE))
+            since_gc = 0
+        }
     }
 
     if (pos != nnz || col_pos != nedges) {
@@ -634,7 +727,7 @@
             call. = FALSE)
     }
 
-    # Normalized transition values. Computed after the strips, which gave a lower memory peak.
+    # Normalized transition values. Computed after the tiles, which gave a lower memory peak.
     dim(tr) = c(dir, ncell)
     tr = tr / rep(colSums(tr, na.rm = TRUE), each = dir)
 
@@ -644,11 +737,12 @@
 
 #' CRW matrix block
 #'
-#' Build one slab of the CRW matrix: the CSC columns of the edges (states)
-#' leaving the destination cells of a strip. Takes only plain data and does no
-#' raster access, so that it can be ported to C++ or used on standalone tiles.
+#' Build the CSC columns of the CRW matrix for the edges (states) leaving the
+#' destination cells of one tile. Takes only plain data and does no raster
+#' access, so that it can be ported to C++ or used on standalone tiles.
 #'
-#' The slab and halo requirements are the same as for `.rw_block()`.
+#' The slab, destination and halo requirements are the same as for
+#' `.rw_block()`.
 #'
 #' The entry from row edge (q, dd), which enters destination cell p2 from
 #' neighbor q, to column edge (p2, dv) is
@@ -656,25 +750,26 @@
 #' von Mises turn weight with the kappa of q and `rs` normalizes over the edges
 #' leaving p2. The diagonal entry of column (p2, dv) is `1 - fid[p2]`.
 #'
-#' @param tr Transition values of the slab cells, `dir` per cell, in cell order
+#' @param tr Transition values of the slab cells, `dir` per cell, in slab order
 #' and the direction order of `dr`/`dc` (as from `.tr_vals()`)
 #' @param edge Integer edge (state) number of each slab cell and direction,
 #' laid out as `tr`, NA where that is not an edge. These are the (1-based)
 #' matrix row and column numbers, so they can be global. They must be ascending
-#' in cell order (wrapped columns excepted) for the row indices of each column
-#' to come out sorted.
+#' in slab order, halo columns excepted, for the row indices of each column to
+#' come out sorted.
 #' @param fid,abs Fidelity and absorption of the slab cells
 #' @param kappa A single kappa, or the kappa of each slab cell
 #' @param cos_mat `dir` x `dir` matrix of the cosine of the turn angle between
 #' each pair of directions
-#' @param ncols,dest_rows,dr,dc,wrap As for `.rw_block()`
+#' @param ncols,dest_rows,dest_cols,dr,dc As for `.rw_block()`
 #'
-#' @return A list with the slab of the CSC arrays for the edges of the
-#' destination cells, in edge order: `p`, the number of entries in each column
-#' (integer); `i`, the row indices, 0-based (`edge - 1`); and `x`, the values.
-#' Within each column the row indices are ascending.
+#' @return A list with the CSC columns of the edges leaving the destination
+#' cells, in slab order and direction order within a cell: `j`, the column
+#' (edge) numbers; `p`, the number of entries in each column (integer); `i`,
+#' the row indices, 0-based (`edge - 1`); and `x`, the values. Within each
+#' column the row indices are ascending.
 #' @noRd
-.crw_block = function(tr, edge, fid, abs, kappa, cos_mat, ncols, dest_rows, dr, dc, wrap) {
+.crw_block = function(tr, edge, fid, abs, kappa, cos_mat, ncols, dest_rows, dest_cols, dr, dc) {
     dir = length(dr)
     nh = length(fid) %/% ncols
 
@@ -682,10 +777,12 @@
     vals = 1 - fid - abs
     vals[!is.finite(vals)] = NA
 
-    dest = ((dest_rows[1] - 1L) * ncols + 1L):(dest_rows[2] * ncols)
+    dcols = dest_cols[1]:dest_cols[2]
+    ndc = length(dcols)
+    drow = rep(dest_rows[1]:dest_rows[2], each = ndc)
+    dcol = rep(dcols, length.out = length(drow))
+    dest = if (ndc == ncols) ((dest_rows[1] - 1L) * ncols + 1L):(dest_rows[2] * ncols) else (drow - 1L) * ncols + dcol
     n = length(dest)
-    drow = rep(dest_rows[1]:dest_rows[2], each = ncols)
-    dcol = rep(seq_len(ncols), length.out = n)
 
     # Neighbor k of a destination reaches it in direction opp[k]; the first h neighbors come before it in cell
     # order (see .rw_block())
@@ -695,20 +792,25 @@
     # The edges leaving the destination cells are the matrix columns. e2 is their numbers in column order (direction
     # within destination cell), NA where (p2, dv) is not an edge; t2 is their transition values as a destination x
     # direction matrix, NA where there is no edge.
-    di = ((dest[1] - 1L) * dir + 1L):(dest[n] * dir)
+    di = if (ndc == ncols) {
+        ((dest[1] - 1L) * dir + 1L):(dest[n] * dir)
+    } else {
+        rep((dest - 1L) * dir, each = dir) + seq_len(dir)
+    }
     e2 = edge[di]
     t2 = tr[di]
+    rm(di)
     t2[is.na(e2)] = NA
     dim(t2) = c(dir, n)
     t2 = t(t2)
 
-    # One matrix column per (destination, dv), one row per entry slot as in .rw_block(): with no column wrap the
-    # slots are ascending in row (edge) number, since edges are numbered in cell order
+    # One matrix column per (destination, dv), one row per entry slot as in .rw_block(): the slots are ascending in
+    # row (edge) number, since edges are numbered in cell order (except next to halo columns, sorted below)
     slot_x = matrix(NA_real_, dir + 1L, dir * n)
     slot_i = matrix(NA_integer_, dir + 1L, dir * n)
     for (k in seq_len(dir)) {
         dd = opp[k] # heading of the row edge (q, dd) from neighbor q into the destination
-        q = .slab_nb(drow, dcol, dr[k], dc[k], nh, ncols, wrap)
+        q = .slab_nb(drow, dcol, dr[k], dc[k], nh, ncols, FALSE)
         eq = edge[(q - 1L) * dir + dd]
         eq[is.na(vals[q])] = NA
         kq = if (length(kappa) == 1L) kappa else kappa[q]
@@ -749,10 +851,11 @@
     slot_x[h + 1L, ] = rep(1 - fid[dest], each = dir)
     slot_i[h + 1L, ] = ie
 
-    # On a global raster the W/E neighbors of the first/last column are on the other side of the map, out of edge
-    # order
-    if (wrap) {
-        wcell = which(dcol == 1L | dcol == ncols)
+    # Edges leaving destination columns next to a halo column, whose neighbors in that column (NW/W/SW or NE/E/SE)
+    # may be out of edge order
+    sc = c(if (dest_cols[1] > 1L) dest_cols[1], if (dest_cols[2] < ncols) dest_cols[2])
+    if (length(sc) > 0L) {
+        wcell = which(dcol %in% sc)
         wc = rep((wcell - 1L) * dir, each = dir) + seq_len(dir)
         s = .sort_slots(slot_x[, wc, drop = FALSE], slot_i[, wc, drop = FALSE])
         slot_x[, wc] = s$x
@@ -760,13 +863,14 @@
         rm(s)
     }
 
+    is_col = !is.na(e2)
     keep = !is.na(slot_i)
-    p = as.integer(colSums(keep))[!is.na(e2)]
+    p = as.integer(colSums(keep))[is_col]
     x = slot_x[keep]
     rm(slot_x)
     i = slot_i[keep] - 1L
 
-    list(p = p, i = i, x = x)
+    list(j = e2[is_col], p = p, i = i, x = x)
 }
 
 

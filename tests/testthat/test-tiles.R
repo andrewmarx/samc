@@ -1,8 +1,8 @@
 # Copyright (c) 2024 Andrew Marx. All rights reserved.
 # Licensed under AGPLv3.0. See LICENSE file in the project root for details.
 
-# Tests for the tiled build of the RW/SSF matrix: .tiles(), and .rw() giving
-# the same matrix for every tile size
+# Tests for the tiled build of the RW/SSF and CRW matrices: .tiles(), and
+# .rw() and .crw() giving the same result for every tile size
 
 
 test_that(".tiles() covers every cell exactly once", {
@@ -196,5 +196,80 @@ test_that(".rw() clamps oversized tile sizes", {
     expect_no_warning(m <- .rw(x, abs, fid, model, tile_rows = 3e9, tile_cols = 3e9))
     expect_identical(m, ref)
     expect_no_warning(m <- .rw(x, abs, fid, model, tile_cols = Inf))
+    expect_identical(m, ref)
+})
+
+
+# CRW models: a model list as samc() passes it to .crw(). A function is used as
+# a per-edge function, as .tr_vals() takes it.
+
+tiles_crw_model = function(dir, kappa = 2, fun = "1/mean(x)") {
+    list(name = "CRW", fun = fun, dir = dir, sym = FALSE, dist = "vonMises", kappa = kappa,
+         kappa_mode = if (inherits(kappa, "SpatRaster")) "raster" else "scalar")
+}
+
+tiles_kappa = matrix(seq(0, 5, length.out = 72), 9, 8)
+
+tiles_crw_cases = list(
+    list(name = "NA cells, rows and columns, NA fidelity at data cells, kappa raster", dirs = c(4, 8),
+         layers = tiles_layers_fid_na, kappa = tiles_kappa),
+    list(name = "non-symmetric function", layers = tiles_layers(tiles_res), fun = tiles_asym),
+    list(name = "global lonlat", dirs = 4, layers = tiles_layers(tiles_res_edges), ext = tiles_global,
+         crs = "EPSG:4326"),
+    list(name = "global lonlat non-symmetric, kappa raster", layers = tiles_layers(tiles_res_edges), fun = tiles_asym,
+         kappa = tiles_kappa[1:6, 1:7], ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "regional lonlat", layers = tiles_layers(tiles_res_edges), ext = terra::ext(-20, 20, 30, 60),
+         crs = "EPSG:4326"),
+    list(name = "one row", layers = tiles_layers(matrix(c(1, 2, NA, 4, 5, 6), 1))),
+    list(name = "one column", layers = tiles_layers(matrix(c(1, 2, NA, 4, 5, 6), ncol = 1))),
+    list(name = "two columns, global lonlat", layers = tiles_layers(matrix(1:8, 4)), ext = tiles_global,
+         crs = "EPSG:4326"),
+    list(name = "three columns, global lonlat", dirs = 4, layers = tiles_layers(matrix(1:12, 4)), ext = tiles_global,
+         crs = "EPSG:4326")
+)
+
+for (cs in tiles_crw_cases) {
+    for (dir in if (is.null(cs$dirs)) 8 else cs$dirs) {
+        test_that(paste0(".crw() gives the same result for every tile size: ", cs$name, ", dir = ", dir), {
+            crs = if (is.null(cs$crs)) "local" else cs$crs
+            x = tiles_rast(cs$layers$res, cs$ext, crs)
+            abs = tiles_rast(cs$layers$abs, cs$ext, crs)
+            fid = tiles_rast(cs$layers$fid, cs$ext, crs)
+            kappa = if (is.null(cs$kappa)) 2 else cs$kappa
+            if (is.matrix(kappa)) kappa = tiles_rast(kappa, cs$ext, crs)
+            model = tiles_crw_model(dir, kappa, if (is.null(cs$fun)) "1/mean(x)" else cs$fun)
+            nc = terra::ncol(x)
+
+            ref = .crw(x, abs, fid, model)
+            expect_s4_class(ref$tr, "dgCMatrix")
+            expect_identical(ref$tr@Dim, rep(nrow(ref$crw), 2))
+
+            for (tr in c(1, 2, 100)) {
+                for (tc in c(1, 3, 100)) {
+                    expect_identical(.crw(x, abs, fid, model, tile_rows = tr, tile_cols = tc), ref,
+                                     label = paste0("tile_rows = ", tr, ", tile_cols = ", tc))
+                }
+            }
+
+            # Default tiles of two rows, and narrow tiles of the default height (three rows)
+            slots = (dir + 1) * dir
+            expect_identical(.crw(x, abs, fid, model, block_entries = 2 * slots * nc), ref)
+            expect_identical(.crw(x, abs, fid, model, tile_cols = 2, block_entries = 3 * slots * 2), ref)
+        })
+    }
+}
+
+test_that(".crw() clamps oversized tile sizes", {
+    x = tiles_rast(tiles_res)
+    abs = tiles_rast(tiles_layers(tiles_res)$abs)
+    fid = tiles_rast(tiles_layers(tiles_res)$fid)
+    model = tiles_crw_model(8)
+
+    ref = .crw(x, abs, fid, model)
+    expect_no_warning(m <- .crw(x, abs, fid, model, tile_rows = Inf, tile_cols = Inf))
+    expect_identical(m, ref)
+    expect_no_warning(m <- .crw(x, abs, fid, model, tile_rows = 3e9, tile_cols = 3e9))
+    expect_identical(m, ref)
+    expect_no_warning(m <- .crw(x, abs, fid, model, tile_cols = Inf))
     expect_identical(m, ref)
 })
