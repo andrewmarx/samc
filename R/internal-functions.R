@@ -260,6 +260,7 @@
                 }
                 rm(fid, abs, src, scol, t0, ok, d)
             }
+            rm(cells)
         }
         nstates = nstates + k
     }
