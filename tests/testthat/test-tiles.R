@@ -210,10 +210,18 @@ tiles_crw_model = function(dir, kappa = 2, fun = "1/mean(x)") {
 
 tiles_kappa = matrix(seq(0, 5, length.out = 72), 9, 8)
 
+# A kappa raster with zeros on both sides of a two-row tile seam (rows 2 and 3 of columns 1, 3 and 8), next to a
+# three-column seam (column 3), and in the last row of the first and last columns
+tiles_kappa_zeros = tiles_kappa
+tiles_kappa_zeros[2:3, 3] = 0
+tiles_kappa_zeros[c(2, 3, 9), c(1, 8)] = 0
+
 tiles_crw_cases = list(
     list(name = "NA cells, rows and columns, NA fidelity at data cells, kappa raster", dirs = c(4, 8),
          layers = tiles_layers_fid_na, kappa = tiles_kappa),
     list(name = "non-symmetric function", layers = tiles_layers(tiles_res), fun = tiles_asym),
+    list(name = "kappa = 0", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 0),
+    list(name = "kappa raster with zeros", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = tiles_kappa_zeros),
     list(name = "global lonlat", dirs = 4, layers = tiles_layers(tiles_res_edges), ext = tiles_global,
          crs = "EPSG:4326"),
     list(name = "global lonlat non-symmetric, kappa raster", layers = tiles_layers(tiles_res_edges), fun = tiles_asym,
@@ -243,6 +251,10 @@ for (cs in tiles_crw_cases) {
             ref = .crw(x, abs, fid, model)
             expect_s4_class(ref$tr, "dgCMatrix")
             expect_identical(ref$tr@Dim, rep(nrow(ref$crw), 2))
+            if (identical(kappa, 0)) {
+                expect_gt(length(ref$tr@x), 0)
+                expect_true(all(is.finite(ref$tr@x)))
+            }
 
             for (tr in c(1, 2, 100)) {
                 for (tc in c(1, 3, 100)) {

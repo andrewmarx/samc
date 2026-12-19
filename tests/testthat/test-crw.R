@@ -154,3 +154,22 @@ test_that("CRW long-term dispersal() without dest is disabled", {
   expect_error(dispersal(samc_obj, origin = 7), "not currently supported for CRW")
   expect_error(dispersal(samc_obj, init = rep(1, nrow(samc_obj@crw_map))), "not currently supported for CRW")
 })
+
+# With kappa = 0 every turn has the same weight, so the walk over cells is the RW model's
+for (dir in c(4, 8)) {
+  test_that(paste0("CRW with kappa = 0 gives the RW model's visitation (dir = ", dir, ")"), {
+    rw_obj = samc(crw_disp_r, crw_abs, crw_disp_fid, model = list(name = "RW", fun = "1/mean(x)", dir = dir))
+    crw_obj = suppressWarnings(samc(crw_disp_r, crw_abs, crw_disp_fid,
+      model = list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = 0)))
+
+    for (origin in c(1, 7, 13)) {
+      expect_equal(visitation(crw_obj, origin = origin), visitation(rw_obj, origin = origin), tolerance = 1e-10)
+      expect_equal(visitation(crw_obj, origin = origin, dest = 8), visitation(rw_obj, origin = origin, dest = 8),
+                   tolerance = 1e-10)
+      expect_equal(visitation(crw_obj, origin = origin, time = 5), visitation(rw_obj, origin = origin, time = 5),
+                   tolerance = 1e-10)
+    }
+
+    expect_equal(visitation(crw_obj, dest = 8), visitation(rw_obj, dest = 8), tolerance = 1e-10)
+  })
+}
