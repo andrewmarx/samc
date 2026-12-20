@@ -656,37 +656,29 @@
         wr = wrap && c2 == ncols
 
         # The transition values of the slab cells, and their edge numbers: NA for non-edges, otherwise counting on
-        # from the edges before the first slab row (full width tiles) or before each slab cell
-        if (ca == 1L && cb == ncols && !wl && !wr) {
-            # Whole raster rows, contiguous in cell order
-            nw = ncols
+        # from the edges before the first slab row (whole raster rows) or before each slab cell
+        if (ca == 1L && cb == ncols) {
+            # Whole raster rows, contiguous in cell order, plus any halo columns from the other side of the map
+            nh = rb - ra + 1L
+            nw = ncols + wl + wr
             ts = tr[((ra - 1) * row_tr + 1):(rb * row_tr)]
             ev = is.finite(ts)
             edge = rep(NA_integer_, length(ts))
             edge[ev] = (if (full) row_base[ra] else edge_base[(ra - 1L) * ncols + 1L]) + seq_len(sum(ev))
             rm(ev)
+            ts = .wrap_cols(ts, dir, nh, wl, wr)
+            edge = .wrap_cols(edge, dir, nh, wl, wr)
         } else {
+            # The edges before each cell, plus the rank of the direction among the edges of the cell
             slab_cols = c(if (wl) ncols, ca:cb, if (wr) 1L)
             nw = length(slab_cols)
             cells = rep((ra:rb - 1L) * ncols, each = nw) + slab_cols
-            ti = rep((cells - 1) * dir, each = dir) + seq_len(dir)
-            ts = tr[ti]
-            if (full) {
-                # Edge numbers of the whole rows of the slab, taken at the slab cells
-                t0 = (ra - 1) * row_tr
-                ev = is.finite(tr[(t0 + 1):(rb * row_tr)])
-                edge = rep(NA_integer_, length(ev))
-                edge[ev] = row_base[ra] + seq_len(sum(ev))
-                edge = edge[ti - t0]
-            } else {
-                # The edges before each cell, plus the rank of the direction among the edges of the cell
-                ev = is.finite(ts)
-                cs = cumsum(ev)
-                edge = rep(edge_base[cells] - c(0L, cs[seq_len(length(cells) - 1L) * dir]), each = dir) + cs
-                edge[!ev] = NA
-                rm(cs)
-            }
-            rm(cells, ti, ev)
+            ts = tr[rep((cells - 1) * dir, each = dir) + seq_len(dir)]
+            ev = is.finite(ts)
+            cs = cumsum(ev)
+            edge = rep(edge_base[cells] - c(0L, cs[seq_len(length(cells) - 1L) * dir]), each = dir) + cs
+            edge[!ev] = NA
+            rm(cells, ev, cs)
         }
 
         kappa = model$kappa
