@@ -304,11 +304,11 @@
         wl = wrap && c1 == 1L
         wr = wrap && c2 == ncols
 
-        if (ca == 1L && cb == ncols && !wl && !wr) {
-            # Whole raster rows, contiguous in cell order
-            nw = ncols
-            slab_tr = tr[((ra - 1) * row_tr + 1):(rb * row_tr)]
-            slab_state = state[((ra - 1L) * ncols + 1L):(rb * ncols)]
+        if (ca == 1L && cb == ncols) {
+            # Whole raster rows, contiguous in cell order, plus any halo columns from the other side of the map
+            nw = ncols + wl + wr
+            slab_tr = .wrap_cols(tr[((ra - 1) * row_tr + 1):(rb * row_tr)], dir, rb - ra + 1L, wl, wr)
+            slab_state = .wrap_cols(state[((ra - 1L) * ncols + 1L):(rb * ncols)], 1L, rb - ra + 1L, wl, wr)
         } else {
             slab_cols = c(if (wl) ncols, ca:cb, if (wr) 1L)
             nw = length(slab_cols)
@@ -388,12 +388,33 @@
 
     if (wl || wr) {
         ncols = terra::ncol(r)
+        if (ca == 1L && cb == ncols) return(.wrap_cols(v, 1L, nh, wl, wr))
+
         v = matrix(v, ncol = nh)
         if (wl) v = rbind(terra::values(r, mat = FALSE, row = ra, nrows = nh, col = ncols, ncols = 1L), v)
         if (wr) v = rbind(v, terra::values(r, mat = FALSE, row = ra, nrows = nh, col = 1L, ncols = 1L))
         dim(v) = NULL
     }
 
+    v
+}
+
+
+#' Wrap the columns of a slab of whole raster rows
+#'
+#' `v` holds `nh` whole raster rows, row-major, with `k` values per cell.
+#' Returns `v` with the last cell of each row added on the left (`wl`) and the
+#' first cell of each row added on the right (`wr`): the halo columns of a tile
+#' at the edge of a global lonlat raster.
+#'
+#' @noRd
+.wrap_cols = function(v, k, nh, wl, wr) {
+    if (!wl && !wr) return(v)
+
+    dim(v) = c(length(v) %/% nh, nh)
+    w = nrow(v)
+    v = rbind(if (wl) v[(w - k + 1L):w, , drop = FALSE], v, if (wr) v[seq_len(k), , drop = FALSE], deparse.level = 0)
+    dim(v) = NULL
     v
 }
 
