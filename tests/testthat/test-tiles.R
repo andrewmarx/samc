@@ -47,10 +47,10 @@ test_that(".tiles() clamps the tile sizes to the raster", {
     expect_identical(nrow(tl), 1L)
     expect_identical(unname(tl[1, ]), c(1L, 5L, 1L, 6L, 1L, 5L, 1L, 6L))
 
-    # Full width tiles match the strips of whole rows
+    # Full width tiles are blocks of whole rows
     tl = .tiles(10, 6, 3, 6)
-    st = .strips(10, 3)
-    expect_identical(tl[, c("r1", "r2", "ra", "rb")], st)
+    expect_identical(tl[, c("r1", "r2", "ra", "rb")],
+                     cbind(r1 = c(1L, 4L, 7L, 10L), r2 = c(3L, 6L, 9L, 10L), ra = c(1L, 3L, 6L, 9L), rb = c(4L, 7L, 10L, 10L)))
     expect_true(all(tl[, "c1"] == 1L & tl[, "c2"] == 6L & tl[, "ca"] == 1L & tl[, "cb"] == 6L))
 })
 
@@ -177,7 +177,7 @@ for (cs in tiles_cases) {
                 }
             }
 
-            # Scans in strips of two rows, with full width and narrow tiles
+            # Scans in blocks of two rows, with full width and narrow tiles
             expect_identical(.rw(x, abs, fid, model, tile_rows = 2, block_cells = 2 * nc), ref)
             expect_identical(.rw(x, abs, fid, model, tile_cols = 2, block_cells = 2 * nc), ref)
         })

@@ -48,25 +48,6 @@
 }
 
 
-#' Strips of raster rows
-#'
-#' Split `nrows` raster rows into strips of `block_rows` rows (the last one may
-#' be shorter; `block_rows` is clamped to `1:nrows`). Returns an integer matrix
-#' with one row per strip: the first and last row of the strip (`r1`, `r2`) and
-#' of the strip plus a one row halo above and below where those rows exist
-#' (`ra`, `rb`).
-#'
-#' @noRd
-.strips = function(nrows, block_rows) {
-    nrows = as.integer(nrows)
-    block_rows = as.integer(max(1, min(block_rows, nrows)))
-    r1 = seq.int(1L, nrows, by = block_rows)
-    r2 = pmin(r1 + block_rows - 1L, nrows)
-
-    cbind(r1 = r1, r2 = r2, ra = pmax(1L, r1 - 1L), rb = pmin(nrows, r2 + 1L))
-}
-
-
 #' Tiles of a raster
 #'
 #' Split a raster of `nrows` x `ncols` cells into tiles of `tile_rows` rows and
@@ -212,7 +193,7 @@
     tiles = .tiles(nrows, ncols, tile_rows, tile_cols)
     full = tile_cols == ncols # every tile is full width
 
-    strips = .strips(nrows, block_cells %/% ncols)
+    blocks = .tiles(nrows, ncols, block_cells %/% ncols, ncols) # blocks of whole rows for the scan
 
     # State numbers (1-based in cell order, 0 for NA cells), and the number of non-zeros: a diagonal entry per state
     # plus an entry per transition value out of a state. Transition values are NA wherever the destination is NA or
@@ -228,9 +209,9 @@
         cnt = integer(nrows * ncols)
         nb_off = .nb_offsets(x, dir)
     }
-    for (s in seq_len(nrow(strips))) {
-        r1 = strips[s, "r1"]
-        r2 = strips[s, "r2"]
+    for (s in seq_len(nrow(blocks))) {
+        r1 = blocks[s, "r1"]
+        r2 = blocks[s, "r2"]
 
         valid = !is.na(terra::values(x, mat = FALSE, row = r1, nrows = r2 - r1 + 1L))
         k = sum(valid)
