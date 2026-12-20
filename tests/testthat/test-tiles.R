@@ -210,11 +210,36 @@ tiles_crw_model = function(dir, kappa = 2, fun = "1/mean(x)") {
 
 tiles_kappa = matrix(seq(0, 5, length.out = 72), 9, 8)
 
-# A kappa raster with zeros on both sides of a two-row tile seam (rows 2 and 3 of columns 1, 3 and 8), next to a
-# three-column seam (column 3), and in the last row of the first and last columns
+# A kappa raster with zeros on both sides of a two-row tile seam (rows 8 and 9 of columns 1, 3 and 8), next to a
+# three-column seam (column 3), and in the first and last columns
 tiles_kappa_zeros = tiles_kappa
-tiles_kappa_zeros[2:3, 3] = 0
-tiles_kappa_zeros[c(2, 3, 9), c(1, 8)] = 0
+tiles_kappa_zeros[8:9, c(1, 3, 8)] = 0
+tiles_kappa_zeros[2, c(1, 3)] = 0
+
+# A kappa raster with very large values (1e6, 1e5 and 500) in the first and last rows, and next to small values across
+# a two-row tile seam (rows 8 and 9) and the three-column tile seams (columns 3 and 4, 6 and 7)
+tiles_kappa_large = tiles_kappa
+tiles_kappa_large[c(1, 9), ] = 1e6
+tiles_kappa_large[, c(3, 6)] = 1e5
+tiles_kappa_large[6:7, 7] = 500
+
+# Data cells with fidelity and absorption on the boundaries of their ranges: fidelity 0, fidelity 1 with absorption 0,
+# absorption 1 with fidelity 0, and absorption 0. The cells are in the first and last rows and columns, next to NA
+# cells, and next to each other across a two-row tile seam (rows 8 and 9) and the three-column tile seams (columns 3
+# and 4, 6 and 7).
+tiles_layers_bounds = tiles_layers(tiles_res)
+tiles_bounds = list(fid0 = rbind(c(1, 1), c(2, 3), c(4, 4), c(9, 8)),
+                    fid1 = rbind(c(1, 8), c(4, 3), c(5, 6), c(9, 1)),
+                    abs1 = rbind(c(1, 4), c(2, 4), c(6, 7), c(9, 3)),
+                    abs0 = rbind(c(1, 2), c(6, 6), c(8, 8), c(9, 4)))
+tiles_layers_bounds$fid[tiles_bounds$fid0] = 0
+tiles_layers_bounds$fid[tiles_bounds$fid1] = 1
+tiles_layers_bounds$abs[tiles_bounds$fid1] = 0
+tiles_layers_bounds$abs[tiles_bounds$abs1] = 1
+tiles_layers_bounds$fid[tiles_bounds$abs1] = 0
+tiles_layers_bounds$abs[tiles_bounds$abs0] = 0
+tiles_layers_bounds$abs[is.na(tiles_res)] = NA
+tiles_layers_bounds$fid[is.na(tiles_res)] = NA
 
 tiles_crw_cases = list(
     list(name = "NA cells, rows and columns, NA fidelity at data cells, kappa raster", dirs = c(4, 8),
@@ -222,6 +247,13 @@ tiles_crw_cases = list(
     list(name = "non-symmetric function", layers = tiles_layers(tiles_res), fun = tiles_asym),
     list(name = "kappa = 0", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 0),
     list(name = "kappa raster with zeros", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = tiles_kappa_zeros),
+    list(name = "kappa = 1e6", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 1e6, nonempty = TRUE),
+    list(name = "kappa = 500", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 500, nonempty = TRUE),
+    list(name = "kappa raster with very large values", dirs = c(4, 8), layers = tiles_layers(tiles_res),
+         kappa = tiles_kappa_large, nonempty = TRUE),
+    list(name = "fidelity and absorption of exactly 0 and 1", dirs = c(4, 8), layers = tiles_layers_bounds, nonempty = TRUE),
+    list(name = "fidelity and absorption of exactly 0 and 1, kappa raster with very large values", dirs = c(4, 8),
+         layers = tiles_layers_bounds, kappa = tiles_kappa_large, nonempty = TRUE),
     list(name = "global lonlat", dirs = 4, layers = tiles_layers(tiles_res_edges), ext = tiles_global,
          crs = "EPSG:4326"),
     list(name = "global lonlat non-symmetric, kappa raster", layers = tiles_layers(tiles_res_edges), fun = tiles_asym,
@@ -251,7 +283,7 @@ for (cs in tiles_crw_cases) {
             ref = .crw(x, abs, fid, model)
             expect_s4_class(ref$tr, "dgCMatrix")
             expect_identical(ref$tr@Dim, rep(nrow(ref$crw), 2))
-            if (identical(kappa, 0)) {
+            if (identical(kappa, 0) || isTRUE(cs$nonempty)) {
                 expect_gt(length(ref$tr@x), 0)
                 expect_true(all(is.finite(ref$tr@x)))
             }
