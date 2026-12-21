@@ -82,6 +82,8 @@ tiles_rast = function(m, ext = NULL, crs = "local") {
     terra::rast(m, extent = ext, crs = crs)
 }
 
+# Absorption and fidelity layers for `res`. Cells with no neighbors in 4 directions (and so also in 8) get
+# fidelity + absorption = 1.
 tiles_layers = function(res) {
     nr = nrow(res)
     nc = ncol(res)
@@ -89,6 +91,7 @@ tiles_layers = function(res) {
     fid = matrix(rev(seq(0, 0.3, length.out = nr * nc)), nr, nc)
     abs[is.na(res)] = NA
     fid[is.na(res)] = NA
+    abs = fill_abs(abs, fid, no_move_cells(res, 4))
     list(res = res, abs = abs, fid = fid)
 }
 
@@ -198,6 +201,107 @@ test_that(".rw() clamps oversized tile sizes", {
     expect_no_warning(m <- .rw(x, abs, fid, model, tile_cols = Inf))
     expect_identical(m, ref)
 })
+
+
+# Cells with no transition values out of them, with fidelity + absorption < 1. The error names the first such cell in
+# cell order for every tile size, also where the cell is in the halo of other tiles.
+
+# A cell with no transition values out of it: the cell at row 3, column 7, for a function with no value for any edge out
+# of it
+tiles_block37 = function(edge, layers, args) {
+    v = 2 / ((layers[[1]][edge$from_cell] + layers[[1]][edge$to_cell]) * edge$distance)
+    v[edge$from_cell == 2 * 9 + 7] = NA
+    v
+}
+
+# 6 x 9 with a cell surrounded by NA cells at row 4, column 2
+tiles_res_island = matrix(seq(1, 4, length.out = 54), 6, 9)
+tiles_res_island[3:5, 1:3] = NA
+tiles_res_island[4, 2] = 2
+
+# 6 x 9 where the cell at row 2, column 6 has only diagonal neighbors
+tiles_res_diag = matrix(seq(1, 4, length.out = 54), 6, 9)
+tiles_res_diag[c(1, 3), 6] = NA
+tiles_res_diag[2, c(5, 7)] = NA
+
+# 5 x 8 global lonlat with cells surrounded by NA cells (across the edge of the map) at row 2, column 1 and row 4,
+# column 8
+tiles_res_wrap = matrix(seq(1, 4, length.out = 40), 5, 8)
+tiles_res_wrap[1:3, c(8, 1, 2)] = NA
+tiles_res_wrap[3:5, c(7, 8, 1)] = NA
+tiles_res_wrap[2, 1] = 2
+tiles_res_wrap[4, 8] = 3
+
+# 5 x 8 global lonlat with a cell surrounded by NA cells (across the edge of the map) at row 2, column 8, the last
+# column
+tiles_res_wrap_last = matrix(seq(1, 4, length.out = 40), 5, 8)
+tiles_res_wrap_last[1:3, c(7, 8, 1)] = NA
+tiles_res_wrap_last[2, 8] = 2
+
+tiles_no_move_cases = list(
+    list(name = "cell surrounded by NA cells", dirs = c(4, 8), res = tiles_res_island, cell = c(4, 2),
+         model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "cell with only diagonal neighbors", dirs = 4, res = tiles_res_diag, cell = c(2, 6),
+         model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "function with no values out of a cell, and a later cell surrounded by NA cells", dirs = c(4, 8),
+         res = tiles_res_island, cell = c(3, 7),
+         model = function(dir) .rw_model(fun = tiles_block37, kernel = dir, symmetric = FALSE, vectorized = TRUE)),
+    list(name = "global lonlat", dirs = c(4, 8), res = tiles_res_wrap, cell = c(2, 1),
+         model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "global lonlat, cell in the last column", dirs = c(4, 8), res = tiles_res_wrap_last, cell = c(2, 8),
+         model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326")
+)
+
+for (cs in tiles_no_move_cases) {
+    for (dir in cs$dirs) {
+        test_that(paste0(".rw() gives the same no movement error for every tile size: ", cs$name, ", dir = ", dir), {
+            crs = if (is.null(cs$crs)) "local" else cs$crs
+            abs = matrix(0.02, nrow(cs$res), ncol(cs$res))
+            fid = matrix(0.2, nrow(cs$res), ncol(cs$res))
+            abs[is.na(cs$res)] = NA
+            fid[is.na(cs$res)] = NA
+
+            x = tiles_rast(cs$res, cs$ext, crs)
+            model = .validate_model(cs$model(dir), "direct")
+            nc = terra::ncol(x)
+
+            msg = paste0("The cell at row ", cs$cell[1], ", column ", cs$cell[2], " of the map has no possible movement")
+            ref = tryCatch(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model),
+                           error = conditionMessage)
+            expect_true(startsWith(ref, msg), label = ref)
+
+            for (tr in c(1, 2, 3, 100)) {
+                for (tc in c(1, 2, 3, 100)) {
+                    expect_error(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model,
+                                     tile_rows = tr, tile_cols = tc),
+                                 ref, fixed = TRUE, label = paste0("tile_rows = ", tr, ", tile_cols = ", tc))
+                }
+            }
+            expect_error(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model, tile_rows = 2,
+                             block_cells = 2 * nc), ref, fixed = TRUE)
+            expect_error(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model, tile_cols = 2,
+                             block_cells = 2 * nc), ref, fixed = TRUE)
+
+            # With fidelity + absorption = 1 at the cells without transition values (1 - 0.7 - 0.3 is not exactly 0),
+            # the matrix builds and is the same for every tile size
+            tv = .tr_vals(x, model$fun, dir, args = model$args, vectorized = isTRUE(model$vectorized))
+            none = which(!is.na(as.vector(t(cs$res))) & colSums(matrix(!is.na(tv), dir)) == 0)
+            expect_true(length(none) > 0)
+            none = cbind((none - 1) %/% nc + 1, (none - 1) %% nc + 1)
+            abs[none] = 0.3
+            fid[none] = 0.7
+            ref = .rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model)
+            expect_s4_class(ref, "dgCMatrix")
+            for (tr in c(1, 2, 100)) {
+                for (tc in c(1, 3, 100)) {
+                    expect_identical(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model,
+                                         tile_rows = tr, tile_cols = tc),
+                                     ref, label = paste0("tile_rows = ", tr, ", tile_cols = ", tc))
+                }
+            }
+        })
+    }
+}
 
 
 # CRW models: a model list as samc() passes it to .crw(). A function is used as

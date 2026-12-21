@@ -274,3 +274,106 @@ test_that("sym is optional in model lists and defaults to FALSE", {
   expect_error(samc(res, abs, model = c(ssf, sym = NA)), "`sym` must be set to either TRUE or FALSE")
   expect_error(samc(res, abs, model = c(crw, sym = "TRUE")), "`sym` must be set to either TRUE or FALSE")
 })
+
+
+# Cells with no possible movement: no transition values to other cells, so
+# that their fidelity and absorption must sum to 1
+
+# A 5 x 7 map with a cell surrounded by NA cells at row 3, column 5
+no_move_island = function() {
+  res = matrix(seq(1, 3, length.out = 35), 5, 7)
+  res[2:4, 4:6] = NA
+  res[3, 5] = 2
+  res
+}
+
+# A 5 x 7 map where the cell at row 2, column 3 has only diagonal neighbors
+no_move_diagonal = function() {
+  res = matrix(seq(1, 3, length.out = 35), 5, 7)
+  res[c(1, 3), 3] = NA
+  res[2, c(2, 4)] = NA
+  res
+}
+
+# Absorption and fidelity layers with the values of `cell` (row and column) set
+no_move_layers = function(res, cell, a = 0.01, f = 0.1) {
+  abs = matrix(0.02, nrow(res), ncol(res))
+  fid = matrix(0.2, nrow(res), ncol(res))
+  abs[is.na(res)] = NA
+  fid[is.na(res)] = NA
+  abs[cell[1], cell[2]] = a
+  fid[cell[1], cell[2]] = f
+  list(abs = abs, fid = fid)
+}
+
+# The state number of the cell at a row and column (states are the non-NA cells in row-major order)
+no_move_state = function(res, cell) {
+  which(which(!is.na(as.vector(t(res)))) == (cell[1] - 1) * ncol(res) + cell[2])
+}
+
+no_move_msg = function(cell) {
+  paste0("The cell at row ", cell[1], ", column ", cell[2], " of the map has no possible movement")
+}
+
+test_that("a cell with no possible movement must have fidelity + absorption = 1", {
+  expect_false(1 - 0.7 - 0.3 == 0) # the 0.7, 0.3 case below sums to 1 only approximately
+
+  cases = list(list(res = no_move_island(), cell = c(3, 5), dirs = c(4, 8)),
+               list(res = no_move_diagonal(), cell = c(2, 3), dirs = 4))
+
+  for (cs in cases) {
+    for (dir in cs$dirs) {
+      model = list(fun = "1/mean(x)", dir = dir)
+
+      l = no_move_layers(cs$res, cs$cell)
+      expect_error(suppressWarnings(samc(cs$res, l$abs, l$fid, model = model)), no_move_msg(cs$cell), fixed = TRUE)
+      expect_error(suppressWarnings(samc(cs$res, l$abs, l$fid, model = model)),
+                   "but its fidelity and absorption do not sum to 1", fixed = TRUE)
+
+      # Without fidelity data
+      expect_error(suppressWarnings(samc(cs$res, l$abs, model = model)), no_move_msg(cs$cell), fixed = TRUE)
+
+      # Absorption 1, fidelity and absorption that sum to 1 exactly, and in floating point only approximately
+      for (fa in list(c(0, 1), c(0.5, 0.5), c(0.7, 0.3), c(0.9, 0.1))) {
+        l = no_move_layers(cs$res, cs$cell, a = fa[2], f = fa[1])
+        obj = suppressWarnings(samc(cs$res, l$abs, l$fid, model = model))
+
+        s = no_move_state(cs$res, cs$cell)
+        q = obj$q_matrix
+        expect_equal(unname(Matrix::rowSums(q)[s]) + obj@data@t_abs[s], 1, tolerance = 1e-12)
+        expect_equal(q[s, s], fa[1], tolerance = 1e-12)
+        expect_equal(sum(abs(q[s, -s])), 0, tolerance = 1e-12)
+        expect_equal(unname(Matrix::rowSums(obj$p_matrix)), rep(1, nrow(obj$p_matrix)), tolerance = 1e-12)
+        expect_equal(sum(mortality(obj, origin = s)), 1, tolerance = 1e-12)
+      }
+    }
+  }
+
+  # With 8 directions, the diagonal neighbors are reachable
+  res = no_move_diagonal()
+  l = no_move_layers(res, c(2, 3))
+  expect_no_error(samc(res, l$abs, l$fid, model = list(fun = "1/mean(x)", dir = 8)))
+})
+
+test_that("a transition function with no value for any edge out of a cell gives the no movement error", {
+  res = matrix(seq(1, 3, length.out = 20), 4, 5)
+  abs = matrix(0.02, 4, 5)
+  fid = matrix(0.2, 4, 5)
+
+  # No transition values out of cell 9 (row 2, column 4); edges into it are kept
+  block9 = function(edge, layers, args) {
+    v = 2 / ((layers[[1]][edge$from_cell] + layers[[1]][edge$to_cell]) * edge$distance)
+    if (edge$from_cell == 9) NA else v
+  }
+
+  for (k in c(4, 8)) {
+    model = .rw_model(fun = block9, kernel = k, symmetric = FALSE)
+    expect_error(samc(res, abs, fid, model = model), no_move_msg(c(2, 4)), fixed = TRUE)
+
+    abs[2, 4] = 1 - fid[2, 4]
+    obj = samc(res, abs, fid, model = model)
+    expect_equal(unname(Matrix::rowSums(obj$p_matrix)), rep(1, nrow(obj$p_matrix)), tolerance = 1e-12)
+    expect_equal(sum(mortality(obj, origin = 9)), 1, tolerance = 1e-12)
+    abs[2, 4] = 0.02
+  }
+})

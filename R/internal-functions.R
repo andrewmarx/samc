@@ -156,6 +156,12 @@
 #' the transition values in strips of whole rows), giving the column pointers
 #' up front, and each tile's entries are written straight to their columns.
 #'
+#' A state with no transition values out of it has nothing to normalize its
+#' movement probability (`1 - fidelity - absorption`) by. If that probability
+#' is not 0 (see `.rw_block()`), the build stops with an error naming the
+#' first such cell in cell order: the rest of the tiles covering its raster
+#' rows are built first, so the same cell is named for every tile size.
+#'
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
@@ -270,6 +276,8 @@
     pos = 0L # entries written so far (full width tiles)
     col_pos = 0L # columns (states) written so far (full width tiles)
     since_gc = 0 # destination cells built since the last garbage collection
+    bad = Inf # first cell (in cell order) with movement probability but no transition values (see .rw_block())
+    bad_r1 = NA # first raster row of the tiles where it was found
 
     for (t in seq_len(nrow(tiles))) {
         r1 = tiles[t, "r1"]
@@ -280,6 +288,10 @@
         rb = tiles[t, "rb"]
         ca = tiles[t, "ca"]
         cb = tiles[t, "cb"]
+
+        # Once such a cell is found, the rest of its row of tiles (the same raster rows) is still checked, so that
+        # the first one in cell order is reported for every tile size
+        if (is.finite(bad) && r1 != bad_r1) break
 
         # Halo columns taken from the other side of the map
         wl = wrap && c1 == 1L
@@ -310,6 +322,12 @@
             dr = nb$dr,
             dc = nb$dc)
         rm(slab_tr, slab_state)
+
+        if (!is.null(blk$bad)) {
+            # Slab row and column to raster cell (a destination is never in a halo column from the other side)
+            bad = min(bad, (ra + blk$bad[1] - 2) * ncols + ca + blk$bad[2] - 1L - wl)
+            bad_r1 = r1
+        }
 
         m = length(blk$x)
         if (full) {
@@ -344,6 +362,14 @@
             invisible(gc(full = FALSE))
             since_gc = 0
         }
+    }
+
+    if (is.finite(bad)) {
+        stop(sprintf(paste0(
+            "The cell at row %d, column %d of the map has no possible movement (the transition function gives no ",
+            "non-zero values for moves to other cells, e.g. because all of its neighbors are NA), but its fidelity and ",
+            "absorption do not sum to 1. Cells with no possible movement must have fidelity + absorption = 1."),
+            as.integer((bad - 1) %/% ncols + 1), as.integer((bad - 1) %% ncols + 1)), call. = FALSE)
     }
 
     if (full && pos < nnz) {
@@ -434,7 +460,12 @@
 #' states (`state != 0`), in slab order: `j`, the column (state) numbers;
 #' `p`, the number of entries in each column (integer); `i`, the row indices,
 #' 0-based (`state - 1`); and `x`, the values. Within each column the row
-#' indices are ascending.
+#' indices are ascending. If a destination state has no transition values
+#' (their sum is 0) while its `1 - fid - abs` is finite and not 0 (beyond
+#' `sqrt(.Machine$double.eps)`), its movement probability cannot be
+#' normalized and its matrix row would not sum to 1; the list then also has
+#' `bad`, the slab row and column of the first such destination in slab
+#' order. The caller raises the error.
 #' @noRd
 .rw_block = function(tr, fid, abs, state, ncols, dest_rows, dest_cols, dr, dc) {
     dir = length(dr)
@@ -458,6 +489,12 @@
     dcol = rep(dcols, length.out = length(drow))
     dest = if (ndc == ncols) ((dest_rows[1] - 1L) * ncols + 1L):(dest_rows[2] * ncols) else (drow - 1L) * ncols + dcol
     n = length(dest)
+
+    # Destination states with no transition values to normalize by, but movement probability (1 - fid - abs) to
+    # distribute. For cells that are not states, or have a non-finite 1 - fid - abs, vals is NA and they are skipped.
+    bad = which(rs[dest] == 0)
+    bad = bad[which(base::abs(vals[dest[bad]]) > sqrt(.Machine$double.eps))]
+    bad = if (length(bad) > 0L) c(drow[bad[1]], dcol[bad[1]])
 
     # Gather by destination: the column of a destination has an entry for each neighbor k that is a source, using
     # the neighbor's transition value in the opposite direction, opp[k]. The first h neighbors come before the
@@ -499,7 +536,7 @@
     rm(slot_x)
     i = slot_i[keep] - 1L
 
-    list(j = state[dest][is_col], p = p, i = i, x = x)
+    list(j = state[dest][is_col], p = p, i = i, x = x, bad = bad)
 }
 
 

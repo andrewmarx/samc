@@ -82,6 +82,28 @@ masklist <- list(
                   nrow = 9)
 )
 
+# Cells of the matrix `m` that are not NA and have no non-NA neighbor among the
+# `dir` (4 or 8) adjacent cells, as indices into `m`. No movement is possible
+# out of them, so samc() requires fidelity + absorption = 1 there.
+no_move_cells = function(m, dir) {
+  steps = if (dir == 4) rbind(c(-1, 0), c(0, -1), c(0, 1), c(1, 0)) else as.matrix(expand.grid(-1:1, -1:1))[-5, ]
+  padded = matrix(NA, nrow(m) + 2, ncol(m) + 2)
+  padded[1 + seq_len(nrow(m)), 1 + seq_len(ncol(m))] = m
+
+  has_nb = matrix(FALSE, nrow(m), ncol(m))
+  for (k in seq_len(nrow(steps))) {
+    has_nb = has_nb | !is.na(padded[1 + steps[k, 1] + seq_len(nrow(m)), 1 + steps[k, 2] + seq_len(ncol(m))])
+  }
+  which(!is.na(m) & !has_nb)
+}
+
+# Set the absorption of the cells in `cells` to 1 - fidelity, so that their
+# fidelity and absorption sum to 1
+fill_abs = function(abs, fid, cells) {
+  abs[cells] = 1 - fid[cells]
+  abs
+}
+
 # Seed so the random absorption states (and any failures that depend on them)
 # are reproducible from run to run.
 set.seed(1)
@@ -91,6 +113,8 @@ p2 <- 1 - p1
 testlist <- list()
 for(i in seq_along(masklist)) {
   testlist[[i]] <- lapply(baselist, function(x) {masklist[[i]] * x})
+  # The cells with no neighbors (the single cell islands of mask4) get fidelity + absorption = 1
+  testlist[[i]]$abs = fill_abs(testlist[[i]]$abs, testlist[[i]]$fid, no_move_cells(testlist[[i]]$res, 8))
 
   testlist[[i]]$length <- sum(!is.na(testlist[[i]]$res))
 
@@ -112,6 +136,7 @@ for(i in seq_along(masklist)) {
 n <- length(testlist)
 for(i in (n + 1):(n + length(masklist))) {
   testlist[[i]] <- lapply(baselist, function(x) {masklist[[i - n]] * x})
+  testlist[[i]]$abs = fill_abs(testlist[[i]]$abs, testlist[[i]]$fid, no_move_cells(testlist[[i]]$res, 4))
 
   testlist[[i]]$length <- sum(!is.na(testlist[[i]]$res))
 
