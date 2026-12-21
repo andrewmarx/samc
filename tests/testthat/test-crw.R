@@ -173,3 +173,349 @@ for (dir in c(4, 8)) {
     expect_equal(visitation(crw_obj, dest = 8), visitation(rw_obj, dest = 8), tolerance = 1e-10)
   })
 }
+
+
+#
+# CRW models on maps with NA cells
+#
+
+# The NA pattern of a matrix as a multiplier: NA at NA cells, 1 elsewhere
+crw_na_mask = function(res) ifelse(is.na(res), NA, 1)
+
+# Maps with NA cells and no cell without a neighbor in 4 directions: an NA block, a whole NA column that splits the map
+# into two regions, and scattered NA cells (in corners, on the map edges, and in the interior)
+crw_na_scatter = baselist$res
+crw_na_scatter[c(1, 12, 23, 31, 39, 45, 50, 58, 64, 72)] = NA
+
+crw_na_maps = list(mask2 = baselist$res * masklist$mask2, mask3 = baselist$res * masklist$mask3,
+                   scattered = crw_na_scatter)
+
+crw_na_model = function(dir, kappa, fun = "1/mean(x)") {
+  list(name = "CRW", fun = fun, dir = dir, dist = "vonMises", kappa = kappa)
+}
+
+# The metric calls that both the RW and CRW models support, as argument lists
+crw_rw_forms = function(o, d, init) {
+  tv = c(2, 5)
+  pt = list(list(origin = o, time = 5), list(dest = d, time = 5), list(origin = o, dest = d, time = 5),
+            list(origin = o, time = tv), list(dest = d, time = tv), list(origin = o, dest = d, time = tv))
+  list(
+    visitation = c(list(list(origin = o), list(dest = d), list(origin = o, dest = d), list(init = init),
+                        list(init = init, dest = d), list(init = init, time = 5)), pt),
+    survival = list(list(), list(origin = o), list(init = init)),
+    mortality = c(list(list(origin = o), list(dest = d), list(origin = o, dest = d), list(init = init),
+                       list(init = init, dest = d), list(init = init, time = 5), list(init = init, dest = d, time = 5)), pt),
+    dispersal = list(list(dest = d), list(origin = o, dest = d), list(init = init, dest = d), list(dest = d, time = 5),
+                     list(origin = o, dest = d, time = 5), list(init = init, dest = d, time = 5), list(dest = d, time = tv),
+                     list(origin = o, dest = d, time = tv)),
+    distribution = c(list(list(init = init, time = 5), list(init = init, dest = d, time = 5)), pt))
+}
+
+for (nm in names(crw_na_maps)) {
+  for (dir in c(4, 8)) {
+    test_that(paste0("CRW with kappa = 0 gives the RW model's results on a map with NA cells (", nm, ", dir = ", dir, ")"), {
+      res = crw_na_maps[[nm]]
+      mk = crw_na_mask(res)
+      abs = baselist$abs * mk
+      fid = baselist$fid * mk
+      init = baselist$init * mk
+      n = sum(!is.na(res))
+
+      rw_obj = suppressWarnings(samc(res, abs, fid, model = list(name = "RW", fun = "1/mean(x)", dir = dir)))
+      crw_obj = suppressWarnings(samc(res, abs, fid, model = crw_na_model(dir, 0)))
+      expect_identical(crw_obj@nodes, as.integer(n))
+      expect_identical(sort(unique(crw_obj@crw_map[, 1])), seq_len(n))
+
+      for (od in list(c(1, n), c(20, 33), c(n, 1))) {
+        forms = crw_rw_forms(od[1], od[2], init)
+        if (rw_obj@clumps == 1) forms$cond_passage = list(list(dest = od[2]), list(origin = od[1], dest = od[2]))
+
+        for (fn in names(forms)) {
+          for (args in forms[[fn]]) {
+            expect_equal(suppressWarnings(do.call(fn, c(list(crw_obj), args))), do.call(fn, c(list(rw_obj), args)),
+                         tolerance = 1e-10, label = paste(fn, paste(names(args), collapse = "+"), "origin/dest", od[1], od[2]))
+          }
+        }
+      }
+    })
+  }
+}
+
+# A global lonlat map with NA cells, including cells on the map edges next to each other across the edge of the map
+crw_na_global = matrix(seq(1, 5, length.out = 42), 6, 7)
+crw_na_global[c(1, 6), 3] = NA
+crw_na_global[2, c(1, 7)] = NA
+crw_na_global[4, 4] = NA
+
+for (dir in c(4, 8)) {
+  test_that(paste0("CRW with kappa = 0 gives the RW model's results on a global lonlat map with NA cells (dir = ", dir, ")"), {
+    rast = function(m) terra::rast(m, extent = terra::ext(-180, 180, -90, 90), crs = "EPSG:4326")
+    mk = crw_na_mask(crw_na_global)
+    x = rast(crw_na_global)
+    abs = rast(matrix(seq(0.001, 0.05, length.out = 42), 6, 7) * mk)
+    fid = rast(matrix(0.1, 6, 7) * mk)
+    n = sum(!is.na(crw_na_global))
+
+    rw_obj = samc(x, abs, fid, model = list(name = "RW", fun = "1/mean(x)", dir = dir))
+    warns = character(0)
+    crw_obj = withCallingHandlers(samc(x, abs, fid, model = crw_na_model(dir, 0)), warning = function(w) {
+      warns <<- c(warns, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+    expect_true(any(grepl("does not properly adjust turning angles for lonlat", warns)))
+
+    expect_equal(survival(crw_obj), survival(rw_obj), tolerance = 1e-10)
+    for (o in c(1, 10, n)) {
+      expect_equal(visitation(crw_obj, origin = o), visitation(rw_obj, origin = o), tolerance = 1e-10)
+      expect_equal(visitation(crw_obj, dest = o), visitation(rw_obj, dest = o), tolerance = 1e-10)
+      expect_equal(mortality(crw_obj, origin = o, time = 4), mortality(rw_obj, origin = o, time = 4), tolerance = 1e-10)
+      expect_equal(dispersal(crw_obj, dest = o), dispersal(rw_obj, dest = o), tolerance = 1e-10)
+      expect_equal(distribution(crw_obj, origin = o, time = 6), distribution(rw_obj, origin = o, time = 6), tolerance = 1e-10)
+    }
+  })
+}
+
+
+# Reference CRW model built from the model definition, for a map and layers given as matrices (row-major cell order)
+# and a von Mises turning kernel. The states are the (cell, heading) pairs with a transition value, in cell order and
+# heading order. `fun` is the transition function of the values of the two cells, divided by the step length. The
+# probability from state (q, dd), which moves into cell p, to state (p, dv) is
+# (1 - fid[q] - abs[q]) * tr(p, dv) * exp(kappa[q] * cos(turn from dd to dv)), normalized over the states of p; the
+# probability of staying in a state is the fidelity of its cell.
+crw_na_ref = function(res, abs, fid, dir, kappa, fun) {
+  nr = nrow(res)
+  nc = ncol(res)
+  steps = if (dir == 4) {
+    rbind(c(-1, 0), c(0, -1), c(0, 1), c(1, 0))
+  } else {
+    rbind(c(-1, -1), c(-1, 0), c(-1, 1), c(0, -1), c(0, 1), c(1, -1), c(1, 0), c(1, 1))
+  }
+  v = as.vector(t(res))
+  a = as.vector(t(abs))
+  f = as.vector(t(fid))
+  k = if (is.matrix(kappa)) as.vector(t(kappa)) else rep(kappa, length(v))
+  heading = cbind(steps[, 2], -steps[, 1])
+  heading = heading / sqrt(rowSums(heading^2))
+  cos_turn = heading %*% t(heading)
+
+  cell = integer(0)
+  hd = integer(0)
+  to = integer(0)
+  tr = numeric(0)
+  for (cl in which(!is.na(v))) {
+    r = (cl - 1) %/% nc + 1
+    cc = (cl - 1) %% nc + 1
+    for (d in seq_len(dir)) {
+      r2 = r + steps[d, 1]
+      c2 = cc + steps[d, 2]
+      if (r2 < 1 || r2 > nr || c2 < 1 || c2 > nc) next
+      p = (r2 - 1) * nc + c2
+      if (is.na(v[p])) next
+      cell = c(cell, cl)
+      hd = c(hd, d)
+      to = c(to, p)
+      tr = c(tr, fun(c(v[cl], v[p])) / sqrt(sum(steps[d, ]^2)))
+    }
+  }
+
+  ns = length(cell)
+  q = matrix(0, ns, ns)
+  for (s in seq_len(ns)) {
+    out = which(cell == to[s])
+    w = tr[out] * exp(k[cell[s]] * cos_turn[hd[s], hd[out]])
+    q[s, out] = (1 - f[cell[s]] - a[cell[s]]) * w / sum(w)
+    q[s, s] = f[cell[s]]
+  }
+
+  node = match(cell, which(!is.na(v)))
+  list(q = q, crw_map = cbind(node, hd), abs = a[cell], prob = tr / ave(tr, cell, FUN = sum), node = node)
+}
+
+for (nm in c("mask2", "scattered")) {
+  for (dir in c(4, 8)) {
+    test_that(paste0("CRW with kappa > 0 on a map with NA cells matches a reference model (", nm, ", dir = ", dir, ")"), {
+      res = crw_na_maps[[nm]]
+      mk = crw_na_mask(res)
+      abs = baselist$abs * mk
+      fid = baselist$fid * mk
+      kappa_mat = matrix(seq(0, 5, length.out = 72), 9, 8) * mk
+      rast = function(m) terra::rast(m, crs = "local")
+      n = sum(!is.na(res))
+
+      cases = list(list(kappa = 2, fun = "1/mean(x)", ref_fun = function(x) 1 / mean(x)),
+                   list(kappa = kappa_mat, fun = "1/mean(x)", ref_fun = function(x) 1 / mean(x)),
+                   list(kappa = 3, fun = function(x) 1 / (mean(x) + x[1]), ref_fun = function(x) 1 / (mean(x) + x[1])))
+      for (cs in cases) {
+        kappa = if (is.matrix(cs$kappa)) rast(cs$kappa) else cs$kappa
+        samc_obj = suppressWarnings(samc(rast(res), rast(abs), rast(fid), model = crw_na_model(dir, kappa, cs$fun)))
+        ref = crw_na_ref(res, abs, fid, dir, cs$kappa, cs$ref_fun)
+
+        expect_identical(samc_obj@crw_map, unname(ref$crw_map) + 0L)
+        expect_equal(as.matrix(samc_obj$q_matrix), ref$q, tolerance = 1e-12, ignore_attr = TRUE)
+        expect_equal(samc_obj@data@t_abs, ref$abs, tolerance = 1e-15)
+        pv = samc_obj@prob_mat
+        expect_equal(pv[!is.na(pv)], ref$prob, tolerance = 1e-12)
+
+        # Metrics from a dense solve
+        fm = solve(diag(nrow(ref$q)) - ref$q)
+        expect_equal(survival(samc_obj), as.vector(tapply(ref$prob * rowSums(fm), ref$node, sum)), tolerance = 1e-10)
+        for (o in c(1, 30, n)) {
+          init = ifelse(ref$node == o, ref$prob, 0)
+          expect_equal(visitation(samc_obj, origin = o), as.vector(tapply(as.vector(init %*% fm), ref$node, sum)),
+                       tolerance = 1e-10)
+          expect_equal(mortality(samc_obj, origin = o), as.vector(tapply(as.vector(init %*% fm) * ref$abs, ref$node, sum)),
+                       tolerance = 1e-10)
+        }
+      }
+    })
+  }
+}
+
+
+# The cell and heading given as an origin matrix, on maps where NA cells come before the cell, is the same as an
+# init with all of it in that state
+test_that("CRW origin as a (cell, heading) matrix on a map with NA cells", {
+  r3 = terra::rast(matrix(c(NA, 2:9), 3, byrow = TRUE), crs = "local")
+  maps = list(list(res = r3, dir = 8, nodes = 4), list(res = r3, dir = 4, nodes = c(1, 4, 8)),
+              list(res = terra::rast(crw_na_maps$mask2, crs = "local"), dir = 8, nodes = c(25, 40, 56)),
+              list(res = terra::rast(crw_na_maps$scattered, crs = "local"), dir = 4, nodes = c(9, 35, 62)))
+
+  for (mp in maps) {
+    abs = mp$res * 0 + 0.05
+    fid = mp$res * 0 + 0.1
+    samc_obj = suppressWarnings(samc(mp$res, abs, fid, model = crw_na_model(mp$dir, 2)))
+
+    for (node in mp$nodes) {
+      for (s in which(samc_obj@crw_map[, 1] == node)) {
+        origin = matrix(samc_obj@crw_map[s, ], 1)
+        init = numeric(nrow(samc_obj@crw_map))
+        init[s] = 1
+
+        lab = paste("node", node, "heading", origin[1, 2])
+        expect_equal(visitation(samc_obj, origin = origin), visitation(samc_obj, init = init), label = lab)
+        expect_equal(visitation(samc_obj, origin = origin, time = 3), visitation(samc_obj, init = init, time = 3), label = lab)
+        expect_equal(survival(samc_obj, origin = origin), survival(samc_obj, init = init), label = lab)
+        expect_equal(mortality(samc_obj, origin = origin), mortality(samc_obj, init = init), label = lab)
+        expect_equal(distribution(samc_obj, origin = origin, time = 3), distribution(samc_obj, init = init, time = 3),
+                     label = lab)
+      }
+    }
+  }
+
+  # The heading N from the cell at row 2, column 2 of the 3 x 3 map, the fourth non-NA cell, is the move into the
+  # cell at row 1, column 2
+  samc_obj = suppressWarnings(samc(r3, r3 * 0 + 0.05, model = crw_na_model(8, 0)))
+  vis = visitation(samc_obj, origin = matrix(c(4, 2), 1))
+  expect_equal(vis, visitation(samc_obj, init = as.numeric(samc_obj@crw_map[, 1] == 4 & samc_obj@crw_map[, 2] == 2)))
+  expect_gt(vis[1], vis[2])
+})
+
+
+test_that("map(), init rasters and locate() line up with the non-NA cells of a CRW model", {
+  for (dir in c(4, 8)) {
+    res = crw_na_maps$scattered
+    mk = crw_na_mask(res)
+    rast = function(m) terra::rast(m, crs = "local")
+    x = rast(res)
+    abs = rast(baselist$abs * mk)
+    fid = rast(baselist$fid * mk)
+    init = rast(baselist$init * mk + 0.1 * mk)
+    rw_obj = samc(x, abs, fid, model = list(name = "RW", fun = "1/mean(x)", dir = dir))
+    crw0 = suppressWarnings(samc(x, abs, fid, model = crw_na_model(dir, 0)))
+    crw2 = suppressWarnings(samc(x, abs, fid, model = crw_na_model(dir, 2)))
+
+    for (crw_obj in list(crw0, crw2)) {
+      surv = survival(crw_obj)
+      expect_length(surv, crw_obj@nodes)
+      surv_map = map(crw_obj, surv)
+      expect_identical(is.na(terra::values(surv_map)), is.na(terra::values(x)))
+      expect_equal(terra::values(surv_map, mat = FALSE)[!is.na(as.vector(t(res)))], surv)
+
+      expect_identical(terra::values(locate(crw_obj)), terra::values(locate(rw_obj)))
+
+      # Cells after NA cells: the node number is the number of non-NA cells up to the cell in cell order
+      for (rc in list(c(2, 2), c(5, 4), c(9, 7), c(9, 1))) {
+        xy = terra::xyFromCell(x, terra::cellFromRowCol(x, rc[1], rc[2]))
+        expect_equal(locate(crw_obj, xy), sum(!is.na(as.vector(t(res)))[seq_len((rc[1] - 1) * 8 + rc[2])]))
+      }
+
+      # An init raster is the sum of the origins of its cells, weighted by the init values
+      iv = terra::values(init, mat = FALSE)[!is.na(as.vector(t(res)))]
+      vis = Reduce(`+`, lapply(seq_len(crw_obj@nodes), function(o) iv[o] * visitation(crw_obj, origin = o)))
+      expect_equal(visitation(crw_obj, init = init), vis, tolerance = 1e-10)
+      expect_equal(survival(crw_obj, init = init), sum(iv * survival(crw_obj)), tolerance = 1e-10)
+      expect_equal(terra::values(map(crw_obj, visitation(crw_obj, init = init)), mat = FALSE)[!is.na(as.vector(t(res)))], vis,
+                   tolerance = 1e-10)
+    }
+
+    expect_equal(terra::values(map(crw0, survival(crw0))), terra::values(map(rw_obj, survival(rw_obj))), tolerance = 1e-10)
+    expect_equal(visitation(crw0, init = init), visitation(rw_obj, init = init), tolerance = 1e-10)
+  }
+})
+
+
+# CRW models do not support cells with no possible movement, whatever their fidelity and absorption
+crw_no_move_msg = function(row, col) {
+  paste0("The cell at row ", row, ", column ", col, " of the map has no possible movement (the transition function ",
+         "gives no values for moves to other cells, e.g. because all of its neighbors are NA). CRW models do not ",
+         "currently support cells with no possible movement, whatever their fidelity and absorption.")
+}
+
+test_that("CRW gives an error for cells with no possible movement", {
+  # The single cell islands of mask4, at row 3, column 6 and row 6, column 3, with fidelity + absorption below 1 and
+  # equal to 1
+  res = baselist$res * masklist$mask4
+  mk = crw_na_mask(res)
+  abs = baselist$abs * mk
+  fid = baselist$fid * mk
+  for (dir in c(4, 8)) {
+    for (lay in list(abs, fill_abs(abs, fid, no_move_cells(res, dir)))) {
+      expect_error(suppressWarnings(samc(terra::rast(res, crs = "local"), terra::rast(lay, crs = "local"),
+                                         terra::rast(fid, crs = "local"), model = crw_na_model(dir, 2))),
+                   crw_no_move_msg(3, 6), fixed = TRUE)
+    }
+  }
+  # With a kappa raster
+  expect_error(suppressWarnings(samc(terra::rast(res, crs = "local"), terra::rast(abs, crs = "local"),
+                                     terra::rast(fid, crs = "local"),
+                                     model = crw_na_model(8, terra::rast(mk, crs = "local")))),
+               crw_no_move_msg(3, 6), fixed = TRUE)
+  # Through the matrix method
+  expect_error(suppressWarnings(samc(res, abs, fid, model = crw_na_model(8, 2))), crw_no_move_msg(3, 6), fixed = TRUE)
+
+  # The cell at row 2, column 6 has only diagonal neighbors
+  res = matrix(seq(1, 4, length.out = 54), 6, 9)
+  res[c(1, 3), 6] = NA
+  res[2, c(5, 7)] = NA
+  mk = crw_na_mask(res)
+  abs = 0.02 * mk
+  fid = 0.2 * mk
+  expect_error(suppressWarnings(samc(res, abs, fid, model = crw_na_model(4, 2))), crw_no_move_msg(2, 6), fixed = TRUE)
+  expect_error(suppressWarnings(samc(res, fill_abs(abs, fid, no_move_cells(res, 4)), fid, model = crw_na_model(4, 2))),
+               crw_no_move_msg(2, 6), fixed = TRUE)
+  expect_no_error(suppressWarnings(samc(res, abs, fid, model = crw_na_model(8, 2))))
+
+  # A function with no value for any move out of the cell at row 2, column 3, the only cell with the value 7, on maps
+  # without and with NA cells
+  fun = function(x) if (isTRUE(x[1] == 7)) NA else 1 / mean(x)
+  for (res in list(matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE),
+                   matrix(c(NA, 2, 3, 4, 5, 6, 7, 8, NA, 1, NA, 3), 3, byrow = TRUE))) {
+    res[2, 3] = 7
+    res[2, 2] = 5
+    mk = crw_na_mask(res)
+    for (dir in c(4, 8)) {
+      for (fa in list(c(0.1, 0.05), c(0.1, 0.9), c(0, 1), c(1, 0))) {
+        fid = 0.1 * mk
+        abs = 0.05 * mk
+        fid[2, 3] = fa[1]
+        abs[2, 3] = fa[2]
+        expect_error(suppressWarnings(samc(res, abs, fid, model = crw_na_model(dir, 2, fun))), crw_no_move_msg(2, 3),
+                     fixed = TRUE)
+      }
+      # The RW model allows the cell when its fidelity + absorption = 1
+      fid[2, 3] = 0.1
+      abs[2, 3] = 0.9
+      expect_no_error(samc(res, abs, fid, model = list(name = "RW", fun = fun, dir = dir)))
+    }
+  }
+})

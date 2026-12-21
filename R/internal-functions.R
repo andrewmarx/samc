@@ -562,6 +562,9 @@
 #' tile's entries are written straight to their columns; edges are numbered on
 #' from the number of edges before each cell.
 #'
+#' A cell with entries (finite `1 - fidelity - absorption`) and no edge leaving
+#' it is an error.
+#'
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
 #' @param fidelity A SpatRaster with the fidelity
@@ -625,6 +628,20 @@
     indeg = tabulate(dest, ncell)
     rm(src, dd, dest)
     ecnt = tabulate(cell, ncell) # edges leaving each cell
+
+    # Cells with entries and no edge leaving them (no possible movement) have no state, and are an error whatever their
+    # fidelity and absorption. Note: CRW models do not support these cells. Supporting them would take one state without
+    # a heading for each such cell, with its fidelity on the diagonal, as in the RW model (which allows them when
+    # fidelity + absorption = 1), and a place for that state in `crw_map` and in the heading probabilities (`prob`).
+    bad = match(TRUE, has_entries & ecnt == 0L)
+    if (!is.na(bad)) {
+        stop(sprintf(paste0(
+            "The cell at row %d, column %d of the map has no possible movement (the transition function gives no ",
+            "values for moves to other cells, e.g. because all of its neighbors are NA). CRW models do not currently ",
+            "support cells with no possible movement, whatever their fidelity and absorption."),
+            as.integer((bad - 1) %/% ncols + 1), as.integer((bad - 1) %% ncols + 1)), call. = FALSE)
+    }
+
     col_cnt = indeg + has_entries # entries in each column of the edges leaving each cell
     rm(indeg)
     nnz = sum(as.numeric(ecnt) * col_cnt)

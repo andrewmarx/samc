@@ -403,7 +403,8 @@ setMethod(
     ".build_init_crw",
     signature(samc = "samc", x = "matrix"),
     function(samc, x) {
-        pv = samc@prob_mat * 0
+        # Columns of the non-NA cells, so that the location is the column number
+        pv = samc@prob_mat[, terra::cells(samc@map), drop = FALSE] * 0
         pv[x[, 2:1, drop = FALSE]] = 1
 
         dim(pv) = NULL

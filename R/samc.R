@@ -245,9 +245,6 @@ setMethod(
             } else if (model$name == "CRW") {
                 warning("CRW support is currently experimental")
 
-                # TODO Fix this. The issue is `tr` in `.crw()` not properly having all edges removed
-                if (terra::global(data, fun = "anyNA")[1, 1]) stop("CRW does not currently work with NA values in the map", call. = FALSE)
-
                 if (isTRUE(terra::is.lonlat(data))) warning("CRW does not properly adjust turning angles for lonlat yet.")
 
                 k = model$kappa

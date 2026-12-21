@@ -312,6 +312,15 @@ tiles_crw_model = function(dir, kappa = 2, fun = "1/mean(x)") {
          kappa_mode = if (inherits(kappa, "SpatRaster")) "raster" else "scalar")
 }
 
+# CRW models do not support cells with no possible movement. `tiles_res` with the cell at row 6, column 2 filled in, so
+# that the single cell island at row 6, column 3 has one neighbor.
+tiles_res_crw = tiles_res
+tiles_res_crw[6, 2] = baselist$res[6, 2]
+
+# The same data cells with NA fidelity as `tiles_layers_fid_na`
+tiles_layers_fid_na_crw = tiles_layers(tiles_res_crw)
+tiles_layers_fid_na_crw$fid[is.na(tiles_layers_fid_na$fid) & !is.na(tiles_res)] = NA
+
 tiles_kappa = matrix(seq(0, 5, length.out = 72), 9, 8)
 
 # A kappa raster with zeros on both sides of a two-row tile seam (rows 8 and 9 of columns 1, 3 and 8), next to a
@@ -331,7 +340,7 @@ tiles_kappa_large[6:7, 7] = 500
 # absorption 1 with fidelity 0, and absorption 0. The cells are in the first and last rows and columns, next to NA
 # cells, and next to each other across a two-row tile seam (rows 8 and 9) and the three-column tile seams (columns 3
 # and 4, 6 and 7).
-tiles_layers_bounds = tiles_layers(tiles_res)
+tiles_layers_bounds = tiles_layers(tiles_res_crw)
 tiles_bounds = list(fid0 = rbind(c(1, 1), c(2, 3), c(4, 4), c(9, 8)),
                     fid1 = rbind(c(1, 8), c(4, 3), c(5, 6), c(9, 1)),
                     abs1 = rbind(c(1, 4), c(2, 4), c(6, 7), c(9, 3)),
@@ -342,18 +351,18 @@ tiles_layers_bounds$abs[tiles_bounds$fid1] = 0
 tiles_layers_bounds$abs[tiles_bounds$abs1] = 1
 tiles_layers_bounds$fid[tiles_bounds$abs1] = 0
 tiles_layers_bounds$abs[tiles_bounds$abs0] = 0
-tiles_layers_bounds$abs[is.na(tiles_res)] = NA
-tiles_layers_bounds$fid[is.na(tiles_res)] = NA
+tiles_layers_bounds$abs[is.na(tiles_res_crw)] = NA
+tiles_layers_bounds$fid[is.na(tiles_res_crw)] = NA
 
 tiles_crw_cases = list(
     list(name = "NA cells, rows and columns, NA fidelity at data cells, kappa raster", dirs = c(4, 8),
-         layers = tiles_layers_fid_na, kappa = tiles_kappa),
-    list(name = "non-symmetric function", layers = tiles_layers(tiles_res), fun = tiles_asym),
-    list(name = "kappa = 0", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 0),
-    list(name = "kappa raster with zeros", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = tiles_kappa_zeros),
-    list(name = "kappa = 1e6", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 1e6, nonempty = TRUE),
-    list(name = "kappa = 500", dirs = c(4, 8), layers = tiles_layers(tiles_res), kappa = 500, nonempty = TRUE),
-    list(name = "kappa raster with very large values", dirs = c(4, 8), layers = tiles_layers(tiles_res),
+         layers = tiles_layers_fid_na_crw, kappa = tiles_kappa),
+    list(name = "non-symmetric function", layers = tiles_layers(tiles_res_crw), fun = tiles_asym),
+    list(name = "kappa = 0", dirs = c(4, 8), layers = tiles_layers(tiles_res_crw), kappa = 0),
+    list(name = "kappa raster with zeros", dirs = c(4, 8), layers = tiles_layers(tiles_res_crw), kappa = tiles_kappa_zeros),
+    list(name = "kappa = 1e6", dirs = c(4, 8), layers = tiles_layers(tiles_res_crw), kappa = 1e6, nonempty = TRUE),
+    list(name = "kappa = 500", dirs = c(4, 8), layers = tiles_layers(tiles_res_crw), kappa = 500, nonempty = TRUE),
+    list(name = "kappa raster with very large values", dirs = c(4, 8), layers = tiles_layers(tiles_res_crw),
          kappa = tiles_kappa_large, nonempty = TRUE),
     list(name = "fidelity and absorption of exactly 0 and 1", dirs = c(4, 8), layers = tiles_layers_bounds, nonempty = TRUE),
     list(name = "fidelity and absorption of exactly 0 and 1, kappa raster with very large values", dirs = c(4, 8),
@@ -408,9 +417,9 @@ for (cs in tiles_crw_cases) {
 }
 
 test_that(".crw() clamps oversized tile sizes", {
-    x = tiles_rast(tiles_res)
-    abs = tiles_rast(tiles_layers(tiles_res)$abs)
-    fid = tiles_rast(tiles_layers(tiles_res)$fid)
+    x = tiles_rast(tiles_res_crw)
+    abs = tiles_rast(tiles_layers(tiles_res_crw)$abs)
+    fid = tiles_rast(tiles_layers(tiles_res_crw)$fid)
     model = tiles_crw_model(8)
 
     ref = .crw(x, abs, fid, model)
@@ -421,3 +430,50 @@ test_that(".crw() clamps oversized tile sizes", {
     expect_no_warning(m <- .crw(x, abs, fid, model, tile_cols = Inf))
     expect_identical(m, ref)
 })
+
+
+# CRW models do not support cells with no transition values out of them, whatever their fidelity and absorption. The
+# error names the first such cell in cell order for every tile size.
+for (cs in tiles_no_move_cases) {
+    for (dir in cs$dirs) {
+        test_that(paste0(".crw() gives the same no movement error for every tile size: ", cs$name, ", dir = ", dir), {
+            crs = if (is.null(cs$crs)) "local" else cs$crs
+            abs = matrix(0.02, nrow(cs$res), ncol(cs$res))
+            fid = matrix(0.2, nrow(cs$res), ncol(cs$res))
+            abs[is.na(cs$res)] = NA
+            fid[is.na(cs$res)] = NA
+
+            x = tiles_rast(cs$res, cs$ext, crs)
+            fun = cs$model(dir)$fun
+            nc = terra::ncol(x)
+
+            msg = paste0("The cell at row ", cs$cell[1], ", column ", cs$cell[2], " of the map has no possible movement ",
+                         "(the transition function gives no values for moves to other cells, e.g. because all of its ",
+                         "neighbors are NA). CRW models do not currently support cells with no possible movement, ",
+                         "whatever their fidelity and absorption.")
+
+            # With fidelity + absorption below 1 and equal to 1 at the cells without transition values
+            tv = .tr_vals(x, fun, dir)
+            none = which(!is.na(as.vector(t(cs$res))) & colSums(matrix(!is.na(tv), dir)) == 0)
+            expect_true(length(none) > 0)
+            none = cbind((none - 1) %/% nc + 1, (none - 1) %% nc + 1)
+            abs1 = abs
+            fid1 = fid
+            abs1[none] = 0.3
+            fid1[none] = 0.7
+
+            for (lay in list(list(abs = abs, fid = fid), list(abs = abs1, fid = fid1))) {
+                a = tiles_rast(lay$abs, cs$ext, crs)
+                f = tiles_rast(lay$fid, cs$ext, crs)
+                model = tiles_crw_model(dir, 2, fun)
+                expect_error(.crw(x, a, f, model), msg, fixed = TRUE)
+                for (tr in c(1, 100)) {
+                    for (tc in c(2, 100)) {
+                        expect_error(.crw(x, a, f, model, tile_rows = tr, tile_cols = tc), msg, fixed = TRUE,
+                                     label = paste0("tile_rows = ", tr, ", tile_cols = ", tc))
+                    }
+                }
+            }
+        })
+    }
+}

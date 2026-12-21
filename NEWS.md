@@ -34,6 +34,7 @@
 - The notice about disconnected regions in the input to `samc()` is now a `warning()`, and the notice shown when creating a `samc()` object from a P matrix is now a `message()`. Both were previously printed to the console and could not be suppressed or caught.
 - The error for negative values in the `data` input to `samc()` now says that negative values are not allowed. It previously said values `<= 0` were not allowed, but zero has always been accepted.
 - Corrected the `samc()` documentation for the `sym` model argument (described as `symmetric`) and the `precision` option (the `"single"` value was listed as `"double"`).
+- CRW models now accept maps with `NA` cells. Cells with no possible movement (for example, a cell whose neighbors are all `NA`) are not supported by CRW models and give an error naming the row and column of the cell, whatever their fidelity and absorption.
 
 # samc 4.2.1
 
