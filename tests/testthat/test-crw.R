@@ -568,3 +568,111 @@ test_that("cond_passage() gives 0 from the destination to itself for CRW models"
     }
   }
 })
+
+
+# The error for a row of a (cell, heading) origin matrix whose cell has no state for its heading
+crw_heading_msg = function(row, cell, heading) {
+  paste0("Row ", row, " of the (cell, heading) matrix is not a valid CRW state: cell ", cell, " has no state for heading ", heading,
+         " (the transition function gives no value for the move from the cell in that heading, e.g. because it leaves ",
+         "the map or enters an NA cell)")
+}
+
+# The metric calls that take a (cell, heading) origin matrix, as functions of the samc object, origin and dest
+crw_heading_forms = list(
+  "visitation(origin)" = function(s, o, d) visitation(s, origin = o),
+  "visitation(origin, time)" = function(s, o, d) visitation(s, origin = o, time = 3),
+  "visitation(origin, dest, time)" = function(s, o, d) visitation(s, origin = o, dest = d, time = 3),
+  "survival(origin)" = function(s, o, d) survival(s, origin = o),
+  "mortality(origin)" = function(s, o, d) mortality(s, origin = o),
+  "mortality(origin, time)" = function(s, o, d) mortality(s, origin = o, time = 3),
+  "mortality(origin, dest, time)" = function(s, o, d) mortality(s, origin = o, dest = d, time = 3),
+  "dispersal(origin, dest, time)" = function(s, o, d) dispersal(s, origin = o, dest = d, time = 3),
+  "distribution(origin, time)" = function(s, o, d) distribution(s, origin = o, time = 3),
+  "distribution(origin, dest, time)" = function(s, o, d) distribution(s, origin = o, dest = d, time = 3),
+  "cond_passage(origin, dest)" = function(s, o, d) cond_passage(s, origin = o, dest = rep(d, nrow(o))))
+
+# The same metric calls with an init that has all of it in one state
+crw_heading_init_forms = list(
+  "visitation(origin)" = function(s, i, d) visitation(s, init = i),
+  "visitation(origin, time)" = function(s, i, d) visitation(s, init = i, time = 3),
+  "visitation(origin, dest, time)" = function(s, i, d) visitation(s, init = i, time = 3)[d],
+  "survival(origin)" = function(s, i, d) survival(s, init = i),
+  "mortality(origin)" = function(s, i, d) mortality(s, init = i),
+  "mortality(origin, time)" = function(s, i, d) mortality(s, init = i, time = 3),
+  "mortality(origin, dest, time)" = function(s, i, d) mortality(s, init = i, dest = d, time = 3),
+  "dispersal(origin, dest, time)" = function(s, i, d) dispersal(s, init = i, dest = d, time = 3),
+  "distribution(origin, time)" = function(s, i, d) distribution(s, init = i, time = 3),
+  "distribution(origin, dest, time)" = function(s, i, d) distribution(s, init = i, dest = d, time = 3))
+
+test_that("CRW origin matrix rows with no state for their heading give an error", {
+  # 3 x 4 maps (raster cells in row order) without and with an NA cell at row 2, column 2. Headings: N, W, E, S for
+  # dir = 4; NW, N, NE, W, E, SW, S, SE for dir = 8. On the map with the NA cell, location 6 is the cell at row 2,
+  # column 3 and location 11 the cell at row 3, column 4.
+  m = matrix(seq(1, 3, length.out = 12), 3, 4, byrow = TRUE)
+  m_na = m
+  m_na[2, 2] = NA
+  cases = list(
+    list(m = m, dir = 4, valid = rbind(c(6, 1), c(3, 4)),
+         bad = list(c(2, 1), c(5, 2), c(12, 4))), # off the top, left and bottom edges
+    list(m = m, dir = 8, valid = rbind(c(6, 2), c(3, 7)),
+         bad = list(c(2, 2), c(5, 4), c(12, 8), c(4, 3))), # off the top, left, bottom and top right edges
+    list(m = m_na, dir = 4, valid = rbind(c(6, 1), c(3, 4)),
+         bad = list(c(6, 2), c(2, 4), c(11, 3))), # W and S into the NA cell, off the right edge
+    list(m = m_na, dir = 8, valid = rbind(c(6, 2), c(3, 7)),
+         bad = list(c(1, 8), c(6, 4), c(2, 7), c(11, 5)))) # SE, W and S into the NA cell, off the right edge
+
+  for (cs in cases) {
+    mk = crw_na_mask(cs$m)
+    r = function(v) terra::rast(v, crs = "local")
+    s = suppressWarnings(samc(r(cs$m), r(0.05 * mk), r(0.1 * mk), model = crw_na_model(cs$dir, 2)))
+    d = 4
+
+    for (b in cs$bad) {
+      lab = paste("dir", cs$dir, "NA", anyNA(cs$m), "cell", b[1], "heading", b[2])
+      expect_false(any(s@crw_map[, 1] == b[1] & s@crw_map[, 2] == b[2]), label = lab)
+      for (fn in names(crw_heading_forms)) {
+        expect_error(crw_heading_forms[[fn]](s, matrix(b, 1), d), crw_heading_msg(1, b[1], b[2]), fixed = TRUE,
+                     label = paste(fn, lab))
+      }
+
+      # After valid rows, and before another invalid row
+      o = rbind(cs$valid, b, cs$bad[[1]])
+      expect_error(cond_passage(s, origin = o, dest = rep(d, nrow(o))), crw_heading_msg(3, b[1], b[2]), fixed = TRUE,
+                   label = lab)
+    }
+
+    # The valid rows are states
+    for (fn in names(crw_heading_forms)) expect_no_error(crw_heading_forms[[fn]](s, cs$valid[1, , drop = FALSE], d))
+    expect_length(cond_passage(s, origin = cs$valid, dest = c(d, d)), 2)
+  }
+})
+
+test_that("CRW origin matrix rows across the first/last column edge of a global lonlat map are states", {
+  x = terra::rast(matrix(seq(1, 5, length.out = 24), 4, 6), extent = terra::ext(-180, 180, -90, 90), crs = "EPSG:4326")
+  d = 10
+
+  # The cells at row 2, column 1 (cell 7) and row 3, column 6 (cell 18), heading W (and NW) and E across the edge
+  for (cs in list(list(dir = 4, edge = list(c(7, 2), c(18, 3)), north = 1),
+                  list(dir = 8, edge = list(c(7, 4), c(7, 1), c(18, 5)), north = 2))) {
+    s = suppressWarnings(samc(x, x * 0 + 0.05, x * 0 + 0.1, model = crw_na_model(cs$dir, 2)))
+
+    for (e in cs$edge) {
+      lab = paste("dir", cs$dir, "cell", e[1], "heading", e[2])
+      st = which(s@crw_map[, 1] == e[1] & s@crw_map[, 2] == e[2])
+      expect_length(st, 1)
+      init = numeric(nrow(s@crw_map))
+      init[st] = 1
+
+      for (fn in names(crw_heading_init_forms)) {
+        expect_equal(crw_heading_forms[[fn]](s, matrix(e, 1), d), crw_heading_init_forms[[fn]](s, init, d),
+                     label = paste(fn, lab))
+      }
+      expect_gte(cond_passage(s, origin = matrix(e, 1), dest = d), 1)
+    }
+
+    # Rows do not wrap: heading N from the top row is not a state
+    expect_error(visitation(s, origin = matrix(c(2, cs$north), 1)), crw_heading_msg(1, 2, cs$north), fixed = TRUE)
+    o = rbind(cs$edge[[1]], c(2, cs$north))
+    expect_error(cond_passage(s, origin = o, dest = c(d, d)), crw_heading_msg(2, 2, cs$north), fixed = TRUE)
+  }
+})

@@ -99,6 +99,8 @@ setMethod(
             if (!(x[i, 2] %in% 1:.model_dir(samc@model))) stop(paste0("Invalid direction. Must be a single integer from 1-", .model_dir(samc@model)), call. = FALSE)
         }
 
+        .crw_states(samc, x)
+
         return(x)
     })
 
@@ -403,15 +405,38 @@ setMethod(
     ".build_init_crw",
     signature(samc = "samc", x = "matrix"),
     function(samc, x) {
-        # Columns of the non-NA cells, so that the location is the column number
-        pv = samc@prob_mat[, terra::cells(samc@map), drop = FALSE] * 0
-        pv[x[, 2:1, drop = FALSE]] = 1
-
-        dim(pv) = NULL
-        pv = pv[!is.na(pv)]
+        pv = numeric(nrow(samc@crw_map))
+        pv[.crw_states(samc, x)] = 1
 
         return(pv)
     })
+
+
+#' CRW states of (cell, heading) locations
+#'
+#' The state (row of `samc@crw_map`) of each row of a two-column (cell, heading)
+#' location matrix, in row order. The cell is the location among the non-NA
+#' cells. Gives an error for the first row whose cell has no state for its
+#' heading.
+#'
+#' @param samc A samc-class object with a CRW model
+#' @param x A two-column matrix of cells and headings with valid values
+#' @noRd
+.crw_states = function(samc, x) {
+    dir = .model_dir(samc@model)
+    states = match((x[, 1] - 1) * dir + x[, 2], (samc@crw_map[, 1] - 1) * dir + samc@crw_map[, 2])
+
+    bad = match(NA, states)
+    if (!is.na(bad)) {
+        stop(sprintf(paste0(
+            "Row %d of the (cell, heading) matrix is not a valid CRW state: cell %d has no state for heading %d (the transition ",
+            "function gives no value for the move from the cell in that heading, e.g. because it leaves the map or ",
+            "enters an NA cell)"),
+            bad, as.integer(x[bad, 1]), as.integer(x[bad, 2])), call. = FALSE)
+    }
+
+    return(states)
+}
 
 
 
