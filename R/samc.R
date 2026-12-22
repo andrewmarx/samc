@@ -191,6 +191,10 @@ setMethod(
             stop("directions must be set to either 4 or 8", call. = FALSE)
         }
 
+        if (terra::ncol(data) == 1 && terra::crs(data) != "" && isTRUE(terra::is.lonlat(data, global = TRUE))) {
+            stop("A global lonlat map must have more than one column", call. = FALSE)
+        }
+
         #abs_vec = as.vector(absorption)
         #fid_vec = as.vector(fidelity)
 
@@ -219,7 +223,19 @@ setMethod(
                                 .cache = new.env())
 
         # Check for "clumps"
-        cl = terra::patches(samc_obj@map, directions = directions, zeroAsNA = TRUE, allowGaps = FALSE)
+        if (terra::ncol(samc_obj@map) == 1) {
+            # terra::patches() is not used for one-column rasters. The regions are the runs of consecutive cells
+            # down the column that are neither NA nor 0, numbered from 1
+            cl_vals = terra::values(samc_obj@map[[1]], mat = FALSE)
+            cl_in = !is.na(cl_vals) & cl_vals != 0
+            cl_vals = cumsum(cl_in & !c(FALSE, cl_in[-length(cl_in)]))
+            cl_vals[!cl_in] = NA
+            cl = terra::rast(samc_obj@map[[1]])
+            terra::values(cl) = cl_vals
+            rm(cl_vals, cl_in)
+        } else {
+            cl = terra::patches(samc_obj@map, directions = directions, zeroAsNA = TRUE, allowGaps = FALSE)
+        }
         samc_obj@clumps = sum(!is.na(terra::unique(cl)[, 1]))
 
         if (samc_obj@clumps > 1) {
