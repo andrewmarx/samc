@@ -457,8 +457,8 @@ test_that("map(), init rasters and locate() line up with the non-NA cells of a C
 # CRW models do not support cells with no possible movement, whatever their fidelity and absorption
 crw_no_move_msg = function(row, col) {
   paste0("The cell at row ", row, ", column ", col, " of the map has no possible movement (the transition function ",
-         "gives no values for moves to other cells, e.g. because all of its neighbors are NA). CRW models do not ",
-         "currently support cells with no possible movement, whatever their fidelity and absorption.")
+         "gives no non-zero values for moves to other cells, e.g. because all of its neighbors are NA). CRW models do ",
+         "not currently support cells with no possible movement, whatever their fidelity and absorption.")
 }
 
 test_that("CRW gives an error for cells with no possible movement", {
@@ -516,6 +516,30 @@ test_that("CRW gives an error for cells with no possible movement", {
       fid[2, 3] = 0.1
       abs[2, 3] = 0.9
       expect_no_error(samc(res, abs, fid, model = list(name = "RW", fun = fun, dir = dir)))
+    }
+  }
+
+  # A function that gives 0 for every move out of the same cell, with kappa 0 and kappa > 0
+  fun0 = function(x) if (isTRUE(x[1] == 7)) 0 else 1 / mean(x)
+  for (res in list(matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE),
+                   matrix(c(NA, 2, 3, 4, 5, 6, 7, 8, NA, 1, NA, 3), 3, byrow = TRUE))) {
+    res[2, 3] = 7
+    res[2, 2] = 5
+    mk = crw_na_mask(res)
+    for (dir in c(4, 8)) {
+      for (kappa in c(0, 2)) {
+        for (fa in list(c(0.1, 0.05), c(0.1, 0.9))) {
+          fid = 0.1 * mk
+          abs = 0.05 * mk
+          fid[2, 3] = fa[1]
+          abs[2, 3] = fa[2]
+          expect_error(suppressWarnings(samc(res, abs, fid, model = crw_na_model(dir, kappa, fun0))),
+                       crw_no_move_msg(2, 3), fixed = TRUE)
+        }
+      }
+      # The RW model allows the cell when its fidelity + absorption = 1
+      obj = suppressWarnings(samc(res, abs, fid, model = list(name = "RW", fun = fun0, dir = dir)))
+      expect_false(anyNA(obj@data@f@x))
     }
   }
 })

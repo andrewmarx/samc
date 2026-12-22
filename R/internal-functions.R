@@ -191,11 +191,12 @@
 #' movement probabilities of the two steps to that cell are added into one
 #' matrix entry.
 #'
-#' A state with no transition values out of it has nothing to normalize its
-#' movement probability (`1 - fidelity - absorption`) by. If that probability
-#' is not 0 (see `.rw_block()`), the build stops with an error naming the
-#' first such cell in cell order: the rest of the tiles covering its raster
-#' rows are built first, so the same cell is named for every tile size.
+#' A state with no non-zero transition values out of it (none at all, or all
+#' 0) has nothing to normalize its movement probability
+#' (`1 - fidelity - absorption`) by. If that probability is not 0 (see
+#' `.rw_block()`), the build stops with an error naming the first such cell in
+#' cell order: the rest of the tiles covering its raster rows are built first,
+#' so the same cell is named for every tile size.
 #'
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
@@ -321,7 +322,7 @@
     pos = 0L # entries written so far (full width tiles)
     col_pos = 0L # columns (states) written so far (full width tiles)
     since_gc = 0 # destination cells built since the last garbage collection
-    bad = Inf # first cell (in cell order) with movement probability but no transition values (see .rw_block())
+    bad = Inf # first cell (in cell order) with movement probability but no non-zero transition values (see .rw_block())
     bad_r1 = NA # first raster row of the tiles where it was found
 
     for (t in seq_len(nrow(tiles))) {
@@ -510,12 +511,14 @@
 #' states (`state != 0`), in slab order: `j`, the column (state) numbers;
 #' `p`, the number of entries in each column (integer); `i`, the row indices,
 #' 0-based (`state - 1`); and `x`, the values. Within each column the row
-#' indices are ascending. If a destination state has no transition values
-#' (their sum is 0) while its `1 - fid - abs` is finite and not 0 (beyond
-#' `sqrt(.Machine$double.eps)`), its movement probability cannot be
-#' normalized and its matrix row would not sum to 1; the list then also has
-#' `bad`, the slab row and column of the first such destination in slab
-#' order. The caller raises the error.
+#' indices are ascending. If a destination state has no non-zero transition
+#' values (their sum is 0: none at all, or all 0) while its `1 - fid - abs` is
+#' finite and not 0 (beyond `sqrt(.Machine$double.eps)`), its movement
+#' probability cannot be normalized and its matrix row would not sum to 1; the
+#' list then also has `bad`, the slab row and column of the first such
+#' destination in slab order. The caller raises the error. A state whose
+#' transition values are all 0 and whose `1 - fid - abs` is 0 (within that
+#' tolerance) has an entry of 0 for each of them.
 #' @noRd
 .rw_block = function(tr, fid, abs, state, ncols, dest_rows, dest_cols, dr, dc, merge = FALSE) {
     dir = length(dr)
@@ -540,11 +543,14 @@
     dest = if (ndc == ncols) ((dest_rows[1] - 1L) * ncols + 1L):(dest_rows[2] * ncols) else (drow - 1L) * ncols + dcol
     n = length(dest)
 
-    # Destination states with no transition values to normalize by, but movement probability (1 - fid - abs) to
-    # distribute. For cells that are not states, or have a non-finite 1 - fid - abs, vals is NA and they are skipped.
+    # Destination states with no non-zero transition values to normalize by, but movement probability (1 - fid - abs)
+    # to distribute. For cells that are not states, or have a non-finite 1 - fid - abs, vals is NA and they are skipped.
     bad = which(rs[dest] == 0)
     bad = bad[which(base::abs(vals[dest[bad]]) > sqrt(.Machine$double.eps))]
     bad = if (length(bad) > 0L) c(drow[bad[1]], dcol[bad[1]])
+
+    # A state whose transition values are all 0 is normalized by 1, so that its transition values give entries of 0
+    rs[which(rs == 0)] = 1
 
     # Gather by destination: the column of a destination has an entry for each neighbor k that is a source, using
     # the neighbor's transition value in the opposite direction, opp[k]. The first h neighbors come before the
@@ -619,8 +625,8 @@
 #' tile's entries are written straight to their columns; edges are numbered on
 #' from the number of edges before each cell.
 #'
-#' A cell with entries (finite `1 - fidelity - absorption`) and no edge leaving
-#' it is an error.
+#' A cell with entries (finite `1 - fidelity - absorption`) and no edge with a
+#' non-zero transition value leaving it is an error.
 #'
 #' @param x A SpatRaster with the data for the transition function
 #' @param absorption A SpatRaster with the total absorption
@@ -686,16 +692,24 @@
     rm(src, dd, dest)
     ecnt = tabulate(cell, ncell) # edges leaving each cell
 
-    # Cells with entries and no edge leaving them (no possible movement) have no state, and are an error whatever their
-    # fidelity and absorption. Note: CRW models do not support these cells. Supporting them would take one state without
-    # a heading for each such cell, with its fidelity on the diagonal, as in the RW model (which allows them when
-    # fidelity + absorption = 1), and a place for that state in `crw_map` and in the heading probabilities (`prob`).
-    bad = match(TRUE, has_entries & ecnt == 0L)
+    # Edges with a non-zero transition value leaving each cell
+    z = which(tr == 0)
+    moves = if (length(z) > 0L) ecnt - tabulate((z - 1L) %/% dir + 1L, ncell) else ecnt
+    rm(z)
+
+    # Cells with entries and no edge with a non-zero transition value leaving them (no possible movement): with no
+    # edge, the cell has no state; with edges whose values are all 0, the transition values of its edges cannot be
+    # normalized. These cells are an error whatever their fidelity and absorption. Note: CRW models do not support these
+    # cells. Supporting them would take one state without a heading for each such cell, with its fidelity on the
+    # diagonal, as in the RW model (which allows them when fidelity + absorption = 1), and a place for that state in
+    # `crw_map` and in the heading probabilities (`prob`).
+    bad = match(TRUE, has_entries & moves == 0L)
+    rm(moves)
     if (!is.na(bad)) {
         stop(sprintf(paste0(
             "The cell at row %d, column %d of the map has no possible movement (the transition function gives no ",
-            "values for moves to other cells, e.g. because all of its neighbors are NA). CRW models do not currently ",
-            "support cells with no possible movement, whatever their fidelity and absorption."),
+            "non-zero values for moves to other cells, e.g. because all of its neighbors are NA). CRW models do not ",
+            "currently support cells with no possible movement, whatever their fidelity and absorption."),
             as.integer((bad - 1) %/% ncols + 1), as.integer((bad - 1) %% ncols + 1)), call. = FALSE)
     }
 

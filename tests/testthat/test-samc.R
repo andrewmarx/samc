@@ -377,3 +377,54 @@ test_that("a transition function with no value for any edge out of a cell gives 
     abs[2, 4] = 0.02
   }
 })
+
+test_that("a transition function that gives 0 for every edge out of a cell gives the no movement error", {
+  res = matrix(seq(1, 3, length.out = 20), 4, 5)
+  n = length(res)
+
+  # Transition values of 0 for every move out of cell 9 (row 2, column 4); the moves into it have non-zero values, and
+  # the value of a move differs from that of the reverse move
+  zero9 = function(edge, layers, args) {
+    v = layers[[1]][edge$from_cell] + 2 * layers[[1]][edge$to_cell]
+    v[edge$from_cell == 9] = 0
+    v
+  }
+
+  for (k in c(4, 8)) {
+    model = .rw_model(fun = zero9, kernel = k, symmetric = FALSE, vectorized = TRUE)
+    steps = if (k == 4) rbind(c(-1, 0), c(0, -1), c(0, 1), c(1, 0)) else as.matrix(expand.grid(-1:1, -1:1))[-5, ]
+
+    abs = matrix(0.02, 4, 5)
+    fid = matrix(0.2, 4, 5)
+    expect_error(samc(res, abs, fid, model = model), no_move_msg(c(2, 4)), fixed = TRUE)
+
+    # Fidelity and absorption that sum to 1 exactly, and in floating point only approximately
+    for (fa in list(c(0.2, 0.8), c(0.7, 0.3))) {
+      fid[2, 4] = fa[1]
+      abs[2, 4] = fa[2]
+      obj = samc(res, abs, fid, model = model)
+      expect_false(anyNA(obj@data@f@x))
+
+      # Reference Q, with the cells in row-major order
+      v = as.vector(t(res))
+      a = as.vector(t(abs))
+      f = as.vector(t(fid))
+      q = diag(f)
+      for (s in seq_len(n)) {
+        r = (s - 1) %/% 5 + 1
+        cl = (s - 1) %% 5 + 1
+        nb = cbind(r + steps[, 1], cl + steps[, 2])
+        nb = nb[nb[, 1] >= 1 & nb[, 1] <= 4 & nb[, 2] >= 1 & nb[, 2] <= 5, , drop = FALSE]
+        p = (nb[, 1] - 1) * 5 + nb[, 2]
+        w = if (s == 9) rep(0, length(p)) else v[s] + 2 * v[p]
+        q[s, p] = if (sum(w) == 0) 0 else (1 - f[s] - a[s]) * w / sum(w)
+      }
+
+      expect_equal(as.matrix(obj$q_matrix), q, tolerance = 1e-12, ignore_attr = TRUE)
+      nmat = solve(diag(n) - q)
+      expect_equal(survival(obj), rowSums(nmat), tolerance = 1e-10, ignore_attr = TRUE)
+      expect_equal(mortality(obj, origin = 9), nmat[9, ] * a, tolerance = 1e-10, ignore_attr = TRUE)
+      expect_equal(mortality(obj, origin = 3), nmat[3, ] * a, tolerance = 1e-10, ignore_attr = TRUE)
+    }
+  }
+})

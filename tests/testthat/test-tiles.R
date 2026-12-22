@@ -209,7 +209,8 @@ test_that(".rw() clamps oversized tile sizes", {
 
 # Reference matrix from .rw(), I - Q without the absorption, from the transition values `tr` (as from .tr_vals()) of
 # the cells of `res` (in row-major cell order), with the columns of the map wrapping around. Returns the matrix (`m`)
-# and where it has entries (`entry`): the diagonal, and each destination of a step with a transition value.
+# and where it has entries (`entry`): the diagonal, and each destination of a step with a transition value. The
+# entries of a cell whose transition values are all 0 are 0.
 tiles_ref_wrap = function(res, abs, fid, tr, dir) {
     nc = ncol(res)
     steps = .nb_steps(dir)
@@ -227,9 +228,10 @@ tiles_ref_wrap = function(res, abs, fid, tr, dir) {
         m[st[s], st[s]] = 1 - f[s]
         r = (s - 1) %/% nc + 1
         cl = (s - 1) %% nc + 1
+        tot = sum(tr[, s], na.rm = TRUE)
         for (d in which(!is.na(tr[, s]))) {
             p = (r + steps$dr[d] - 1) * nc + (cl + steps$dc[d] - 1) %% nc + 1
-            m[st[s], st[p]] = m[st[s], st[p]] - (1 - f[s] - a[s]) * tr[d, s] / sum(tr[, s], na.rm = TRUE)
+            m[st[s], st[p]] = m[st[s], st[p]] - if (tot == 0) 0 else (1 - f[s] - a[s]) * tr[d, s] / tot
             entry[st[s], st[p]] = TRUE
         }
     }
@@ -311,8 +313,8 @@ for (cs in tiles_two_cases) {
 }
 
 
-# Cells with no transition values out of them, with fidelity + absorption < 1. The error names the first such cell in
-# cell order for every tile size, also where the cell is in the halo of other tiles.
+# Cells with no non-zero transition values out of them (none at all, or all 0), with fidelity + absorption < 1. The
+# error names the first such cell in cell order for every tile size, also where the cell is in the halo of other tiles.
 
 # A cell with no transition values out of it: the cell at row 3, column 7, for a function with no value for any edge out
 # of it
@@ -350,6 +352,17 @@ tiles_res_wrap_last[2, 8] = 2
 # column 2
 tiles_res_two_island = matrix(c(1, NA, 2, NA, NA, NA, 3, 4, NA, NA, NA, 5, NA, 6), 7, 2)
 
+# A non-symmetric vectorized function that gives 0 for every move out of the cells `from` (cell numbers, row-major),
+# and non-zero values for the moves into them
+tiles_zero_from = function(from) {
+    function(edge, layers, args) {
+        res = layers[[1]]
+        v = (res[edge$from_cell] + 2 * res[edge$to_cell]) / edge$distance
+        v[edge$from_cell %in% from] = 0
+        v
+    }
+}
+
 tiles_no_move_cases = list(
     list(name = "cell surrounded by NA cells", dirs = c(4, 8), res = tiles_res_island, cell = c(4, 2),
          model = function(dir) list(fun = "1/mean(x)", dir = dir)),
@@ -365,8 +378,33 @@ tiles_no_move_cases = list(
     list(name = "two-column global lonlat", dirs = c(4, 8), res = tiles_res_two_island, cell = c(3, 1),
          model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
     list(name = "two-column global lonlat, cell in the last column", dirs = c(4, 8), res = tiles_res_two_island[, 2:1],
-         cell = c(3, 2), model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326")
+         cell = c(3, 2), model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
+    # Transition values of 0 for every move out of a cell: at row 2, column 4, and later in the corner at row 4,
+    # column 6
+    list(name = "function with all 0 values out of a cell, and a later cell in a corner", dirs = c(4, 8),
+         res = matrix(seq(1, 4, length.out = 24), 4, 6), cell = c(2, 4),
+         model = function(dir) .rw_model(fun = tiles_zero_from(c(10, 24)), kernel = dir, symmetric = FALSE,
+                                         vectorized = TRUE)),
+    list(name = "cell surrounded by NA cells, and a later cell with all 0 values out of it", dirs = 8,
+         res = tiles_res_island, cell = c(4, 2),
+         model = function(dir) .rw_model(fun = tiles_zero_from(42), kernel = dir, symmetric = FALSE, vectorized = TRUE)),
+    list(name = "global lonlat, all 0 values out of a cell in the last column", dirs = 8,
+         res = matrix(seq(1, 4, length.out = 20), 4, 5), cell = c(2, 5),
+         model = function(dir) .rw_model(fun = tiles_zero_from(c(10, 16)), kernel = dir, symmetric = FALSE,
+                                         vectorized = TRUE),
+         ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "two-column global lonlat, all 0 values out of a cell", dirs = c(4, 8),
+         res = matrix(seq(1, 4, length.out = 10), 5, 2), cell = c(3, 2),
+         model = function(dir) .rw_model(fun = tiles_zero_from(c(6, 9)), kernel = dir, symmetric = FALSE,
+                                         vectorized = TRUE),
+         ext = tiles_global, crs = "EPSG:4326")
 )
+
+# The cells of `res` with no non-zero transition values in `tv` (as from .tr_vals()), as rows and columns
+tiles_no_move_rc = function(res, tv, dir) {
+    none = which(!is.na(as.vector(t(res))) & colSums(matrix(tv, dir) != 0, na.rm = TRUE) == 0)
+    cbind((none - 1) %/% ncol(res) + 1, (none - 1) %% ncol(res) + 1)
+}
 
 for (cs in tiles_no_move_cases) {
     for (dir in cs$dirs) {
@@ -398,16 +436,23 @@ for (cs in tiles_no_move_cases) {
             expect_error(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model, tile_cols = 2,
                              block_cells = 2 * nc), ref, fixed = TRUE)
 
-            # With fidelity + absorption = 1 at the cells without transition values (1 - 0.7 - 0.3 is not exactly 0),
-            # the matrix builds and is the same for every tile size
+            # With fidelity + absorption = 1 at the cells without non-zero transition values (1 - 0.7 - 0.3 is not
+            # exactly 0), the matrix builds, matches the reference, and is the same for every tile size
             tv = .tr_vals(x, model$fun, dir, args = model$args, vectorized = isTRUE(model$vectorized))
-            none = which(!is.na(as.vector(t(cs$res))) & colSums(matrix(!is.na(tv), dir)) == 0)
-            expect_true(length(none) > 0)
-            none = cbind((none - 1) %/% nc + 1, (none - 1) %% nc + 1)
+            none = tiles_no_move_rc(cs$res, tv, dir)
+            expect_true(nrow(none) > 0)
             abs[none] = 0.3
             fid[none] = 0.7
             ref = .rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model)
             expect_s4_class(ref, "dgCMatrix")
+            expect_false(anyNA(ref@x))
+
+            expected = tiles_ref_wrap(cs$res, abs, fid, tv, dir)
+            entry = matrix(FALSE, nrow(ref), ncol(ref))
+            entry[cbind(ref@i + 1L, rep(seq_len(ncol(ref)), diff(ref@p)))] = TRUE
+            expect_identical(entry, expected$entry)
+            expect_equal(as.matrix(ref), expected$m, tolerance = 1e-14, ignore_attr = TRUE)
+
             for (tr in c(1, 2, 100)) {
                 for (tc in c(1, 3, 100)) {
                     expect_identical(.rw(x, tiles_rast(abs, cs$ext, crs), tiles_rast(fid, cs$ext, crs), model,
@@ -548,8 +593,8 @@ test_that(".crw() clamps oversized tile sizes", {
 })
 
 
-# CRW models do not support cells with no transition values out of them, whatever their fidelity and absorption. The
-# error names the first such cell in cell order for every tile size.
+# CRW models do not support cells with no non-zero transition values out of them, whatever their fidelity and
+# absorption. The error names the first such cell in cell order for every tile size, and with kappa = 0.
 for (cs in tiles_no_move_cases) {
     for (dir in cs$dirs) {
         test_that(paste0(".crw() gives the same no movement error for every tile size: ", cs$name, ", dir = ", dir), {
@@ -564,15 +609,14 @@ for (cs in tiles_no_move_cases) {
             nc = terra::ncol(x)
 
             msg = paste0("The cell at row ", cs$cell[1], ", column ", cs$cell[2], " of the map has no possible movement ",
-                         "(the transition function gives no values for moves to other cells, e.g. because all of its ",
-                         "neighbors are NA). CRW models do not currently support cells with no possible movement, ",
+                         "(the transition function gives no non-zero values for moves to other cells, e.g. because all ",
+                         "of its neighbors are NA). CRW models do not currently support cells with no possible movement, ",
                          "whatever their fidelity and absorption.")
 
-            # With fidelity + absorption below 1 and equal to 1 at the cells without transition values
+            # With fidelity + absorption below 1 and equal to 1 at the cells without non-zero transition values
             tv = .tr_vals(x, fun, dir)
-            none = which(!is.na(as.vector(t(cs$res))) & colSums(matrix(!is.na(tv), dir)) == 0)
-            expect_true(length(none) > 0)
-            none = cbind((none - 1) %/% nc + 1, (none - 1) %% nc + 1)
+            none = tiles_no_move_rc(cs$res, tv, dir)
+            expect_true(nrow(none) > 0)
             abs1 = abs
             fid1 = fid
             abs1[none] = 0.3
@@ -589,7 +633,48 @@ for (cs in tiles_no_move_cases) {
                                      label = paste0("tile_rows = ", tr, ", tile_cols = ", tc))
                     }
                 }
+                expect_error(.crw(x, a, f, tiles_crw_model(dir, 0, fun), tile_rows = 1, tile_cols = 2), msg, fixed = TRUE)
             }
         })
     }
+}
+
+
+# A cell with 0 for some of the moves out of it has possible movement. A vectorized function that gives 0 for every
+# move out of the cell at row 1, column 2, except the move to the west
+tiles_zero_some = function(edge, layers, args) {
+    res = layers[[1]]
+    v = (res[edge$from_cell] + 2 * res[edge$to_cell]) / edge$distance
+    v[edge$from_cell == 2 & edge$to_cell != 1] = 0
+    v
+}
+
+for (dir in c(4, 8)) {
+    test_that(paste0(".rw() and .crw() build with 0 for some of the moves out of a cell, dir = ", dir), {
+        res = matrix(seq(1, 4, length.out = 24), 4, 6)
+        abs = matrix(0.02, 4, 6)
+        fid = matrix(0.2, 4, 6)
+        x = tiles_rast(res)
+        a = tiles_rast(abs)
+        f = tiles_rast(fid)
+
+        model = .validate_model(.rw_model(fun = tiles_zero_some, kernel = dir, symmetric = FALSE, vectorized = TRUE), "direct")
+        tv = .tr_vals(x, model$fun, dir, args = model$args, vectorized = TRUE)
+        expect_identical(sum(tv == 0, na.rm = TRUE), if (dir == 4) 2L else 4L)
+
+        ref = .rw(x, a, f, model)
+        expected = tiles_ref_wrap(res, abs, fid, tv, dir)
+        entry = matrix(FALSE, nrow(ref), ncol(ref))
+        entry[cbind(ref@i + 1L, rep(seq_len(ncol(ref)), diff(ref@p)))] = TRUE
+        expect_identical(entry, expected$entry)
+        expect_equal(as.matrix(ref), expected$m, tolerance = 1e-14, ignore_attr = TRUE)
+        expect_identical(.rw(x, a, f, model, tile_rows = 1, tile_cols = 2), ref)
+
+        for (kappa in c(0, 2)) {
+            crw = .crw(x, a, f, tiles_crw_model(dir, kappa, tiles_zero_some))
+            expect_false(anyNA(crw$tr@x))
+            expect_equal(Matrix::rowSums(crw$tr), crw$abs, tolerance = 1e-14)
+            expect_identical(.crw(x, a, f, tiles_crw_model(dir, kappa, tiles_zero_some), tile_rows = 1, tile_cols = 2), crw)
+        }
+    })
 }
