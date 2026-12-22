@@ -27,6 +27,7 @@
 - For RW and SSF models on global lonlat rasters with exactly two columns, where the east and west neighbors of a cell are the same cell (and likewise the diagonal neighbors with `dir = 8`), the transition matrix held two entries for the same pair of cells. Metrics gave wrong results or crashed R. The probabilities of the two moves are now added into one entry.
 - `samc()` crashed the R session for rasters and matrices with a single column. These now work, except for global lonlat rasters with a single column, which give an error.
 - For CRW models, an `origin` matrix with a row whose heading has no state at its cell (for example, a heading off the edge of the map or into an `NA` cell) made most metrics fail with an unclear error about the length of `init`, and made `cond_passage()` return wrong values without an error. These now give an error naming the row, cell, and heading.
+- For CRW models, `cond_passage()` with an `origin` matrix of several (cell, heading) rows returned the results in the internal order of the states, not in the order of the rows, and returned one result for rows that were repeated. The results are now in the order of the rows.
 
 ## Other changes
 

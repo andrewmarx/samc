@@ -182,9 +182,10 @@ setMethod(
                 res = res[origin[dest == d]]
             } else if (.is_crw(samc)) {
                 if (directional) {
-                    init = .build_init(samc, origin[dest == d, , drop = FALSE])
+                    # The state of each (cell, heading) row, in row order
+                    states = .crw_states(samc, origin[dest == d, , drop = FALSE])
 
-                    res = t$fb[as.logical(init)] / t$b[as.logical(init)] # Unweighted outputs
+                    res = t$fb[states] / t$b[states] # Unweighted outputs
                 } else {
                     pv = samc@prob_mat
                     pv = pv[!is.na(pv)]

@@ -676,3 +676,32 @@ test_that("CRW origin matrix rows across the first/last column edge of a global 
     expect_error(cond_passage(s, origin = o, dest = c(d, d)), crw_heading_msg(2, 2, cs$north), fixed = TRUE)
   }
 })
+
+
+test_that("cond_passage() gives the results for a (cell, heading) origin matrix in row order", {
+  for (res in list(matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE),
+                   matrix(c(NA, 2, 3, 4, 5, 6, 7, 8, 9, 1, NA, 3), 3, byrow = TRUE))) {
+    mk = crw_na_mask(res)
+
+    for (dir in c(4, 8)) {
+      for (kappa in c(0, 2)) {
+        crw = suppressWarnings(samc(res, 0.05 * mk, 0.1 * mk, model = crw_na_model(dir, kappa)))
+        states = crw@crw_map
+
+        # States from across the map in decreasing order, with a repeated row, and two destinations that are not grouped
+        rows = rev(round(seq(1, nrow(states), length.out = 6)))
+        rows = c(rows, rows[2])
+        dest = c(6, 6, 2, 6, 2, 2, 6)
+
+        single = numeric(length(rows))
+        for (i in seq_along(rows)) {
+          single[i] = cond_passage(crw, origin = states[rows[i], , drop = FALSE], dest = dest[i])
+        }
+        expect_true(length(unique(round(single, 8))) >= 4)
+
+        expect_equal(cond_passage(crw, origin = states[rows, ], dest = dest), single, tolerance = 1e-12)
+        expect_equal(cond_passage(crw, origin = states[rev(rows), ], dest = rev(dest)), rev(single), tolerance = 1e-12)
+      }
+    }
+  }
+})
