@@ -22,6 +22,7 @@
 - Fix missing error message for unnamed model inputs. Also fix repeated error messages when model inputs had multiple issues.
 - A user defined transition function that returned a value for an edge from or to an `NA` cell, or to a cell outside the map (for example `function(x) 1`), gave that edge a transition value. For RW and SSF models this reduced the movement probabilities of the cells next to `NA` cells and the edges of the map, and for CRW models it added states with no transitions. The transition value of these edges is now always `NA`. Does not change behavior of named functions.
 - For RW and SSF models, a cell with no possible movement (for example, a cell whose neighbors are all `NA`, or a user defined transition function that gives no value for any edge out of it) and with fidelity + absorption < 1 lost the rest of its probability, so its row of the transition matrix summed to less than 1 (or held `NaN` values, for a transition function that gives 0 for every edge out of it). `samc()` now gives an error naming the row and column of the cell. Such cells must have fidelity + absorption = 1.
+- For RW and SSF models on global lonlat rasters with exactly two columns, where the east and west neighbors of a cell are the same cell (and likewise the diagonal neighbors with `dir = 8`), the transition matrix held two entries for the same pair of cells. Metrics gave wrong results or crashed R. The probabilities of the two moves are now added into one entry.
 
 ## Other changes
 

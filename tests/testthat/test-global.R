@@ -87,3 +87,117 @@ test_that("global lonlat CRW builds an edge for every wrapped RW edge", {
   expect_equal(nrow(crw$q_matrix), sum(rw$q_matrix > 0))
   expect_equal(unname(Matrix::rowSums(crw$q_matrix)), rep(0.99, nrow(crw$q_matrix)), tolerance = 1e-10)
 })
+
+
+# Global lonlat rasters with two columns, where the W and E neighbors of a cell are the same cell (as are the NW and
+# NE, and the SW and SE neighbors). The probabilities of the steps to the same cell add.
+
+# 8 x 2 with NA cells
+global_two = matrix(seq(1, 5, length.out = 16), 8, 2)
+global_two[3, 1] = NA
+global_two[6, 2] = NA
+global_two_rast = function(m) terra::rast(m, extent = terra::ext(-180, 180, -90, 90), crs = "EPSG:4326")
+
+# A non-symmetric function, with different values for the W and E steps to the same cell
+global_two_asym = function(edge, layers, args) {
+  res = layers[[1]]
+  (res[edge$from_cell] + 2 * res[edge$to_cell] + edge$row_offset + 0.5 * edge$col_offset) / edge$distance
+}
+
+# Dense Q matrix from first principles: for each step from a cell to a non-NA cell (columns wrapping), the transition
+# value `fun(from value, to value, row step, column step) / step length`, with the step length from terra::distance()
+# between the cell centers. The probability to each cell is the sum over the steps to it.
+global_two_q = function(res, abs, fid, dir, fun) {
+  x = global_two_rast(res)
+  nc = ncol(res)
+  steps = global_steps[[as.character(dir)]]
+  v = as.vector(t(res))
+  a = as.vector(t(abs))
+  f = as.vector(t(fid))
+  cells = which(!is.na(v))
+  st = integer(length(v))
+  st[cells] = seq_along(cells)
+
+  q = matrix(0, length(cells), length(cells))
+  for (s in cells) {
+    r = (s - 1) %/% nc + 1
+    cl = (s - 1) %% nc + 1
+    to = integer(0)
+    tv = numeric(0)
+    for (d in seq_len(dir)) {
+      r2 = r + steps$dr[d]
+      if (r2 < 1 || r2 > nrow(res)) next
+      p = (r2 - 1) * nc + (cl + steps$dc[d] - 1) %% nc + 1
+      if (is.na(v[p])) next
+      len = terra::distance(terra::xyFromCell(x, s), terra::xyFromCell(x, p), lonlat = TRUE)
+      to = c(to, p)
+      tv = c(tv, fun(v[s], v[p], steps$dr[d], steps$dc[d]) / as.numeric(len))
+    }
+    for (k in seq_along(to)) q[st[s], st[to[k]]] = q[st[s], st[to[k]]] + (1 - f[s] - a[s]) * tv[k] / sum(tv)
+    q[st[s], st[s]] = f[s]
+  }
+  q
+}
+
+global_two_funs = list(
+  "1/mean(x)" = list(model = function(dir) list(fun = "1/mean(x)", dir = dir),
+                     fun = function(a, b, dr, dc) 1 / mean(c(a, b))),
+  "non-symmetric" = list(model = function(dir) .rw_model(fun = global_two_asym, kernel = dir, symmetric = FALSE),
+                         fun = function(a, b, dr, dc) a + 2 * b + dr + 0.5 * dc)
+)
+
+for (fn in names(global_two_funs)) {
+  for (dir in c(4, 8)) {
+    test_that(paste0("RW on a two-column global lonlat map matches a dense solve (", fn, ", dir = ", dir, ")"), {
+      mk = ifelse(is.na(global_two), NA, 1)
+      abs = matrix(seq(0.01, 0.08, length.out = 16), 8, 2) * mk
+      fid = matrix(seq(0.2, 0.05, length.out = 16), 8, 2) * mk
+
+      obj = samc(global_two_rast(global_two), global_two_rast(abs), global_two_rast(fid),
+                 model = global_two_funs[[fn]]$model(dir))
+
+      # A valid matrix before any metric uses it
+      valid = validObject(obj@data@f, test = TRUE)
+      expect_true(valid, label = valid)
+      if (isTRUE(valid)) {
+        q = global_two_q(global_two, abs, fid, dir, global_two_funs[[fn]]$fun)
+        expect_equal(as.matrix(obj$q_matrix), q, tolerance = 1e-12, ignore_attr = TRUE)
+
+        f_mat = solve(diag(nrow(q)) - q)
+        expect_equal(survival(obj), rowSums(f_mat), tolerance = 1e-10)
+        for (o in c(1, 7, nrow(q))) {
+          expect_equal(visitation(obj, origin = o), f_mat[o, ], tolerance = 1e-10)
+          expect_equal(visitation(obj, dest = o), f_mat[, o], tolerance = 1e-10)
+        }
+      }
+    })
+  }
+}
+
+for (dir in c(4, 8)) {
+  test_that(paste0("CRW with kappa = 0 gives the RW model's results on a two-column global lonlat map (dir = ", dir, ")"), {
+    mk = ifelse(is.na(global_two), NA, 1)
+    x = global_two_rast(global_two)
+    abs = global_two_rast(matrix(seq(0.01, 0.08, length.out = 16), 8, 2) * mk)
+    fid = global_two_rast(matrix(0.1, 8, 2) * mk)
+    n = sum(!is.na(global_two))
+
+    rw_obj = samc(x, abs, fid, model = list(name = "RW", fun = "1/mean(x)", dir = dir))
+    crw_obj = suppressWarnings(samc(x, abs, fid,
+      model = list(name = "CRW", fun = "1/mean(x)", dir = dir, dist = "vonMises", kappa = 0)))
+
+    valid = validObject(rw_obj@data@f, test = TRUE)
+    expect_true(valid, label = valid)
+    if (isTRUE(valid)) {
+      expect_equal(survival(crw_obj), survival(rw_obj), tolerance = 1e-10)
+      for (o in c(1, 6, n)) {
+        expect_equal(visitation(crw_obj, origin = o), visitation(rw_obj, origin = o), tolerance = 1e-10)
+        expect_equal(visitation(crw_obj, dest = o), visitation(rw_obj, dest = o), tolerance = 1e-10)
+        expect_equal(mortality(crw_obj, origin = o, time = 4), mortality(rw_obj, origin = o, time = 4), tolerance = 1e-10)
+        expect_equal(dispersal(crw_obj, dest = o), dispersal(rw_obj, dest = o), tolerance = 1e-10)
+        expect_equal(distribution(crw_obj, origin = o, time = 6), distribution(rw_obj, origin = o, time = 6),
+                     tolerance = 1e-10)
+      }
+    }
+  })
+}

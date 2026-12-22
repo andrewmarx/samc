@@ -203,6 +203,114 @@ test_that(".rw() clamps oversized tile sizes", {
 })
 
 
+# Global lonlat rasters with two columns, where the W and E neighbors of a cell are the same cell (as are the NW and
+# NE, and the SW and SE neighbors). Each source has one entry per destination, with the probabilities of its steps to
+# that destination added.
+
+# Reference matrix from .rw(), I - Q without the absorption, from the transition values `tr` (as from .tr_vals()) of
+# the cells of `res` (in row-major cell order), with the columns of the map wrapping around. Returns the matrix (`m`)
+# and where it has entries (`entry`): the diagonal, and each destination of a step with a transition value.
+tiles_ref_wrap = function(res, abs, fid, tr, dir) {
+    nc = ncol(res)
+    steps = .nb_steps(dir)
+    v = as.vector(t(res))
+    a = as.vector(t(abs))
+    f = as.vector(t(fid))
+    tr = matrix(tr, dir)
+    cells = which(!is.na(v))
+    st = integer(length(v))
+    st[cells] = seq_along(cells)
+
+    m = matrix(0, length(cells), length(cells))
+    entry = diag(length(cells)) == 1
+    for (s in cells) {
+        m[st[s], st[s]] = 1 - f[s]
+        r = (s - 1) %/% nc + 1
+        cl = (s - 1) %% nc + 1
+        for (d in which(!is.na(tr[, s]))) {
+            p = (r + steps$dr[d] - 1) * nc + (cl + steps$dc[d] - 1) %% nc + 1
+            m[st[s], st[p]] = m[st[s], st[p]] - (1 - f[s] - a[s]) * tr[d, s] / sum(tr[, s], na.rm = TRUE)
+            entry[st[s], st[p]] = TRUE
+        }
+    }
+    list(m = m, entry = entry)
+}
+
+# 9 x 2 with NA cells: a cell (row 5, column 1) whose only neighbor in 4 directions is the other cell of its row, and
+# a cell (row 8, column 1) with no neighbors in 4 directions
+tiles_res_two = matrix(seq(1, 4, length.out = 18), 9, 2)
+tiles_res_two[c(1, 4, 6, 7, 9), 1] = NA
+tiles_res_two[c(3, 8), 2] = NA
+
+# A vectorized function with no value for the steps to the west (W, NW, SW) out of some cells, whose steps to the east
+# reach the same cells
+tiles_no_west_vec = function(edge, layers, args) {
+    res = layers[[1]]
+    v = (res[edge$from_cell] + 2 * res[edge$to_cell]) / edge$distance
+    v[edge$from_cell %% 3 == 1 & edge$col_offset == -1] = NA
+    v
+}
+
+tiles_two_cases = list(
+    list(name = "4 x 2", res = matrix(c(1, 3, 2, 5, 4, 2, 6, 1), 4), model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "9 x 2 with NA cells", res = tiles_res_two, model = function(dir) list(fun = "1/mean(x)", dir = dir)),
+    list(name = "SSF", res = tiles_res_two, model = function(dir) list(name = "SSF", fun = "x[2]", dir = dir, ssc = 1.5)),
+    list(name = "non-symmetric function", res = tiles_res_two,
+         model = function(dir) .rw_model(fun = tiles_asym, kernel = dir, symmetric = FALSE)),
+    list(name = "vectorized non-symmetric function", res = matrix(seq(1, 4, length.out = 16), 8, 2),
+         model = function(dir) .rw_model(fun = tiles_asym_vec, kernel = dir, symmetric = FALSE, vectorized = TRUE)),
+    list(name = "function with no value for the steps to the west out of some cells",
+         res = matrix(seq(1, 4, length.out = 16), 8, 2),
+         model = function(dir) .rw_model(fun = tiles_no_west_vec, kernel = dir, symmetric = FALSE, vectorized = TRUE))
+)
+
+for (cs in tiles_two_cases) {
+    for (dir in c(4, 8)) {
+        test_that(paste0(".rw() combines the steps to the same cell on a two-column global lonlat raster: ", cs$name,
+                         ", dir = ", dir), {
+            n = length(cs$res)
+            abs = matrix(seq(0.001, 0.05, length.out = n), nrow(cs$res))
+            fid = matrix(rev(seq(0, 0.3, length.out = n)), nrow(cs$res))
+            abs[is.na(cs$res)] = NA
+            fid[is.na(cs$res)] = NA
+            x = tiles_rast(cs$res, tiles_global, "EPSG:4326")
+            model = .validate_model(cs$model(dir), "direct")
+            tr = if (model$name == "SSF") .tr_vals(x, model$fun, dir, ssc = model$ssc) else
+                .tr_vals(x, model$fun, dir, args = model$args, vectorized = isTRUE(model$vectorized))
+
+            # Cells with no transition values get fidelity + absorption = 1
+            none = which(!is.na(as.vector(t(cs$res))) & colSums(matrix(!is.na(tr), dir)) == 0)
+            none = cbind((none - 1) %/% 2 + 1, (none - 1) %% 2 + 1)
+            abs[none] = 1 - fid[none]
+            expected = tiles_ref_wrap(cs$res, abs, fid, tr, dir)
+            abs = tiles_rast(abs, tiles_global, "EPSG:4326")
+            fid = tiles_rast(fid, tiles_global, "EPSG:4326")
+
+            # A valid matrix (row indices increasing within columns, so no repeated entries) before anything else
+            # reads it
+            ref = .rw(x, abs, fid, model)
+            valid = validObject(ref, test = TRUE)
+            expect_true(valid, label = valid)
+            if (isTRUE(valid)) {
+                entry = matrix(FALSE, nrow(ref), ncol(ref))
+                entry[cbind(ref@i + 1L, rep(seq_len(ncol(ref)), diff(ref@p)))] = TRUE
+                expect_identical(entry, expected$entry)
+                expect_equal(as.matrix(ref), expected$m, tolerance = 1e-14, ignore_attr = TRUE)
+
+                for (tr_ in c(1, 2, 3, 100)) {
+                    for (tc in c(1, 2)) {
+                        expect_identical(.rw(x, abs, fid, model, tile_rows = tr_, tile_cols = tc), ref,
+                                         label = paste0("tile_rows = ", tr_, ", tile_cols = ", tc))
+                    }
+                }
+                expect_identical(.rw(x, abs, fid, model, tile_rows = 2, block_cells = 4), ref)
+                expect_identical(.rw(x, abs, fid, model, tile_cols = 1, block_cells = 4), ref)
+            }
+        })
+    }
+}
+
+
 # Cells with no transition values out of them, with fidelity + absorption < 1. The error names the first such cell in
 # cell order for every tile size, also where the cell is in the halo of other tiles.
 
@@ -238,6 +346,10 @@ tiles_res_wrap_last = matrix(seq(1, 4, length.out = 40), 5, 8)
 tiles_res_wrap_last[1:3, c(7, 8, 1)] = NA
 tiles_res_wrap_last[2, 8] = 2
 
+# 7 x 2 global lonlat with cells surrounded by NA cells (across the edge of the map) at row 3, column 1 and row 5,
+# column 2
+tiles_res_two_island = matrix(c(1, NA, 2, NA, NA, NA, 3, 4, NA, NA, NA, 5, NA, 6), 7, 2)
+
 tiles_no_move_cases = list(
     list(name = "cell surrounded by NA cells", dirs = c(4, 8), res = tiles_res_island, cell = c(4, 2),
          model = function(dir) list(fun = "1/mean(x)", dir = dir)),
@@ -249,7 +361,11 @@ tiles_no_move_cases = list(
     list(name = "global lonlat", dirs = c(4, 8), res = tiles_res_wrap, cell = c(2, 1),
          model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
     list(name = "global lonlat, cell in the last column", dirs = c(4, 8), res = tiles_res_wrap_last, cell = c(2, 8),
-         model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326")
+         model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "two-column global lonlat", dirs = c(4, 8), res = tiles_res_two_island, cell = c(3, 1),
+         model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326"),
+    list(name = "two-column global lonlat, cell in the last column", dirs = c(4, 8), res = tiles_res_two_island[, 2:1],
+         cell = c(3, 2), model = function(dir) list(fun = "1/mean(x)", dir = dir), ext = tiles_global, crs = "EPSG:4326")
 )
 
 for (cs in tiles_no_move_cases) {

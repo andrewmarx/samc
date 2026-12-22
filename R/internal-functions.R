@@ -116,6 +116,36 @@
 }
 
 
+#' Merge entry slots with the same row index
+#'
+#' `slot_x` (values) and `slot_i` (row indices) are vectors of `k` slots per
+#' matrix column, column-major, sorted by row index within each column (as from
+#' `.sort_slots()`), NA in `slot_i` marking an empty slot. The values of each
+#' run of slots in a column with the same row index are added, in slot order,
+#' into the first slot of the run, and the other slots of the run are emptied
+#' (NA value and row index).
+#'
+#' @noRd
+.merge_slots = function(slot_x, slot_i, k) {
+    n = length(slot_i)
+    pos = seq_len(n)
+
+    same = c(FALSE, slot_i[-1L] == slot_i[-n]) & (pos - 1L) %% k != 0L
+    same[is.na(same)] = FALSE
+    head = cummax(pos * !same) # first slot of the run of each slot
+    off = pos - head
+
+    for (o in seq_len(max(0L, off))) {
+        idx = which(off == o)
+        slot_x[head[idx]] = slot_x[head[idx]] + slot_x[idx]
+    }
+    slot_x[same] = NA
+    slot_i[same] = NA
+
+    list(x = slot_x, i = slot_i)
+}
+
+
 #' Build a dgCMatrix
 #'
 #' Create an `n` x `n` dgCMatrix directly from its slots
@@ -156,6 +186,11 @@
 #' the transition values in strips of whole rows), giving the column pointers
 #' up front, and each tile's entries are written straight to their columns.
 #'
+#' On a global lonlat raster with two columns, the W and E neighbors of a cell
+#' are the same cell (as are the NW and NE, and the SW and SE neighbors). The
+#' movement probabilities of the two steps to that cell are added into one
+#' matrix entry.
+#'
 #' A state with no transition values out of it has nothing to normalize its
 #' movement probability (`1 - fidelity - absorption`) by. If that probability
 #' is not 0 (see `.rw_block()`), the build stops with an error naming the
@@ -194,6 +229,11 @@
     nb = .nb_steps(dir)
     wrap = isTRUE(terra::is.lonlat(x, global = TRUE))
 
+    # On a global lonlat raster with two columns, the W and E neighbors of a cell are the same cell (as are the NW and
+    # NE, and the SW and SE neighbors), so two steps out of a source can reach the same destination. Their entries are
+    # combined into one (see .rw_block()).
+    merge = wrap && ncols == 2L
+
     tile_cols = if (is.null(tile_cols)) ncols else as.integer(max(1, min(tile_cols, ncols)))
     if (is.null(tile_rows)) tile_rows = max(1, block_cells %/% tile_cols)
     tiles = .tiles(nrows, ncols, tile_rows, tile_cols)
@@ -206,8 +246,9 @@
     # off the map (see .tr_vals()). A blocked scan rather than terra::cells(), which reads the whole raster at once.
     #
     # For full width tiles, the count is an upper bound: transition values out of a state with a non-finite
-    # 1 - fidelity - absorption give no entry, and the arrays are trimmed after the build. Otherwise, the count of
-    # each destination cell (`cnt`, in cell order) is exact, since it gives the column pointers.
+    # 1 - fidelity - absorption give no entry, nor do steps combined with another step (`merge`), and the arrays are
+    # trimmed after the build. Otherwise, the count of each destination cell (`cnt`, in cell order) is exact, since it
+    # gives the column pointers.
     state = integer(nrows * ncols)
     nstates = 0L
     nnz = 0
@@ -233,7 +274,8 @@
             } else {
                 # The diagonal entry of each state, and an entry in the destination cell of each transition value out
                 # of a state with a finite 1 - fidelity - absorption. The destination is the source plus the cell
-                # offset of the step (see .nb_offsets()); for a fixed step, no two sources share a destination.
+                # offset of the step (see .nb_offsets()); for a fixed step, no two sources share a destination. With
+                # `merge`, a step to the destination of an earlier step with a transition value adds no entry.
                 cnt[cells] = cnt[cells] + valid
                 fid = terra::values(fidelity, mat = FALSE, row = r1, nrows = r2 - r1 + 1L)
                 abs = terra::values(absorption, mat = FALSE, row = r1, nrows = r2 - r1 + 1L)
@@ -242,6 +284,9 @@
                 t0 = (src - 1) * dir
                 for (j in seq_len(dir)) {
                     ok = !is.na(tr[t0 + j])
+                    if (merge) {
+                        for (j0 in seq_len(j - 1L)) ok = ok & !(nb_off[scol, j0] == nb_off[scol, j] & !is.na(tr[t0 + j0]))
+                    }
                     d = src[ok] + nb_off[scol[ok], j]
                     cnt[d] = cnt[d] + 1L
                 }
@@ -320,7 +365,8 @@
             dest_rows = c(r1, r2) - ra + 1L,
             dest_cols = c(c1, c2) - ca + 1L + wl,
             dr = nb$dr,
-            dc = nb$dc)
+            dc = nb$dc,
+            merge = merge)
         rm(slab_tr, slab_state)
 
         if (!is.null(blk$bad)) {
@@ -455,6 +501,10 @@
 #' @param dr,dc Integer row and column steps from a cell to its neighbors, in
 #' ascending cell order and with every step's opposite included (see
 #' `.nb_steps()`)
+#' @param merge Whether two neighbors of a destination can be the same slab
+#' state (a global lonlat raster with two columns, where a halo column holds
+#' the same cells as another column of the slab). The entries of each column are then
+#' sorted, and entries with the same row index are added into one.
 #'
 #' @return A list with the CSC columns of the destination cells that are
 #' states (`state != 0`), in slab order: `j`, the column (state) numbers;
@@ -467,7 +517,7 @@
 #' `bad`, the slab row and column of the first such destination in slab
 #' order. The caller raises the error.
 #' @noRd
-.rw_block = function(tr, fid, abs, state, ncols, dest_rows, dest_cols, dr, dc) {
+.rw_block = function(tr, fid, abs, state, ncols, dest_rows, dest_cols, dr, dc, merge = FALSE) {
     dir = length(dr)
     nh = length(state) %/% ncols
 
@@ -521,7 +571,14 @@
     # Destination columns next to a halo column, whose neighbors in that column (NW/W/SW or NE/E/SE) may be out of
     # cell order
     sc = c(if (dest_cols[1] > 1L) dest_cols[1], if (dest_cols[2] < ncols) dest_cols[2])
-    if (length(sc) > 0L) {
+    if (merge) {
+        # Every column, so that the entries of a source are next to each other, and those combined
+        s = .sort_slots(slot_x, slot_i)
+        s = .merge_slots(s$x, s$i, dir + 1L)
+        slot_x[] = s$x
+        slot_i[] = s$i
+        rm(s)
+    } else if (length(sc) > 0L) {
         wc = which(dcol %in% sc)
         s = .sort_slots(slot_x[, wc, drop = FALSE], slot_i[, wc, drop = FALSE])
         slot_x[, wc] = s$x
