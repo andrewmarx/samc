@@ -115,6 +115,9 @@ setGeneric(
         t = .cond_t(Q, q)
     }
 
+    # The passage time from the destination to itself is 0
+    t$fb[vec] = 0
+
     return(t)
 }
 

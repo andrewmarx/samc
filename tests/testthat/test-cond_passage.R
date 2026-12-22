@@ -46,6 +46,17 @@ for(test in testlist) {
     r1 <- cond_passage(samc_p, dest = col_vec[1])
     r2 <- cond_passage(samc_p, dest = as.character(col_vec[1]))
 
+    # The value for the destination is 0, with the direct and the iterative solver
+    expect_identical(unname(r1[col_vec[1]]), 0)
+    expect_identical(unname(cond_passage(samc_obj, dest = col_vec[1])[col_vec[1]]), 0)
+    expect_identical(cond_passage(samc_p, origin = col_vec[1], dest = col_vec[1]), 0)
+    expect_identical(cond_passage(samc_p, origin = c(col_vec[1], row_vec[1]), dest = col_vec[c(1, 1)]),
+                     c(0, unname(r1[row_vec[1]])))
+
+    samc_iter = samc_obj
+    samc_iter$solver = "iter"
+    expect_identical(unname(cond_passage(samc_iter, dest = col_vec[1])[col_vec[1]]), 0)
+
     r1 <- r1[-col_vec[1]]
     r2 <- r2[-col_vec[1]]
 

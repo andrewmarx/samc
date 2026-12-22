@@ -543,3 +543,28 @@ test_that("CRW gives an error for cells with no possible movement", {
     }
   }
 })
+
+
+test_that("cond_passage() gives 0 from the destination to itself for CRW models", {
+  res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE)
+  abs = res * 0 + 0.05
+  fid = res * 0 + 0.1
+
+  for (dir in c(4, 8)) {
+    for (kappa in c(0, 2)) {
+      crw = suppressWarnings(samc(res, abs, fid, model = crw_na_model(dir, kappa)))
+
+      r = cond_passage(crw, dest = 6)
+      expect_identical(unname(r[6]), 0)
+      expect_true(all(r[-6] >= 1))
+      expect_identical(cond_passage(crw, origin = 6, dest = 6), 0)
+      expect_identical(cond_passage(crw, origin = c(6, 2), dest = c(6, 6)), c(0, unname(r[2])))
+
+      # Each heading of the destination cell as the origin
+      states = crw@crw_map[crw@crw_map[, 1] == 6, , drop = FALSE]
+      for (i in seq_len(nrow(states))) {
+        expect_identical(cond_passage(crw, origin = states[i, , drop = FALSE], dest = 6), 0)
+      }
+    }
+  }
+})
