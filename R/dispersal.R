@@ -306,17 +306,24 @@ setMethod(
         origin = .process_locations(samc, origin)
         dest = .process_locations(samc, dest)
 
-        if (is.matrix(origin))
-            stop("A (cell, heading) origin matrix is not currently supported for dispersal(samc, origin, dest)", call. = FALSE)
-
         n_origin = .validate_origin_dest(origin, dest)
 
         result = vector(mode = "numeric", length = n_origin)
 
-        for (d in unique(dest)) {
-            # Using dispersal(samc, dest) because dispersal(samc, origin) is not optimized
-            t = dispersal(samc, dest = d)
-            result[dest == d] = t[origin[dest == d]]
+        if (is.matrix(origin)) {
+            # The dispersal from each CRW state of the (cell, heading) rows
+            states = .crw_states(samc, origin)
+
+            for (d in unique(dest)) {
+                t = .dispersal_dest_crw(samc, d)
+                result[dest == d] = t[states[dest == d]]
+            }
+        } else {
+            for (d in unique(dest)) {
+                # Using dispersal(samc, dest) because dispersal(samc, origin) is not optimized
+                t = dispersal(samc, dest = d)
+                result[dest == d] = t[origin[dest == d]]
+            }
         }
 
         return(result)

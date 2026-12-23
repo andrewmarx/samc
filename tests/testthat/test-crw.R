@@ -788,6 +788,70 @@ test_that("mortality() gives the same names and absorption types for a (cell, he
   }
 })
 
+# The reference is crw_disp_ref_states(), a dense solve on the CRW state space. With S the states of the dest cell made
+# absorbing and T the other states, the probability of ever entering S solves (I - Q_TT) h_T = Q_TS 1. From a state s in
+# S, dispersal is the probability of returning to the cell, h_s = Q_sS 1 + Q_sT h_T: a step that ends in S counts as a
+# return, including a step that stays in the cell (fidelity), as for the (F_jj - 1) / F_jj of RW models.
+test_that("dispersal() gives the results for a (cell, heading) origin matrix in row order", {
+  for (res in list(matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE),
+                   matrix(c(NA, 2, 3, 4, 5, 6, 7, 8, 9, 1, NA, 3), 3, byrow = TRUE))) {
+    mk = crw_na_mask(res)
+    abs = matrix(seq(0.02, 0.13, length.out = 12), 3) * mk
+    fid = matrix(seq(0.2, 0.05, length.out = 12), 3, byrow = TRUE) * mk
+
+    for (dir in c(4, 8)) {
+      for (kappa in c(0, 2)) {
+        crw = suppressWarnings(samc(res, abs, fid, model = crw_na_model(dir, kappa)))
+        states = crw@crw_map
+        lab = paste("dir", dir, "kappa", kappa, "NA", anyNA(res))
+
+        # States from across the map in decreasing order and destinations that are not grouped, including the cell of
+        # the origin; a repeated row with a different destination; all the states of one cell with the same
+        # destination; and all the states of that cell with the cell as the destination
+        base = rev(round(seq(1, nrow(states), length.out = 6)))
+        c0 = as.integer(names(which.max(table(states[, 1]))))
+        d0 = if (c0 == 2) 6 else 2
+        same_cell = which(states[, 1] == c0)
+        rows = c(base, base[2], same_cell, same_cell)
+        dest = c(6, 6, 2, states[base[4], 1], 2, 2, 2, rep(d0, length(same_cell)), rep(c0, length(same_cell)))
+        i_same = length(base) + 1 + seq_along(same_cell)
+        i_self = length(base) + 1 + length(same_cell) + seq_along(same_cell)
+
+        ref = lapply(unique(dest), function(d) crw_disp_ref_states(crw, d))
+        expected = vapply(seq_along(rows), function(i) ref[[match(dest[i], unique(dest))]][rows[i]], numeric(1))
+
+        result = dispersal(crw, origin = states[rows, ], dest = dest)
+        expect_equal(result, expected, tolerance = 1e-10, label = lab)
+        expect_true(length(unique(round(result[seq_along(base)], 8))) >= 4, label = lab)
+        expect_false(isTRUE(all.equal(result[2], result[length(base) + 1])), label = lab)
+        expect_true(length(unique(round(result[i_same], 10))) > 1, label = lab)
+        expect_true(length(unique(round(result[i_self], 10))) > 1, label = lab)
+
+        expect_equal(dispersal(crw, origin = states[rev(rows), ], dest = rev(dest)), rev(result), tolerance = 1e-12, label = lab)
+        perm = order(sin(seq_along(rows)))
+        expect_equal(dispersal(crw, origin = states[rows[perm], ], dest = dest[perm]), result[perm], tolerance = 1e-12,
+                     label = lab)
+        for (i in c(3, i_self[1])) {
+          expect_equal(dispersal(crw, origin = states[rows[i], , drop = FALSE], dest = dest[i]), result[i], tolerance = 1e-12,
+                       label = lab)
+        }
+
+        # From a cell, the result is the sum over its states weighted by the heading weights of the model
+        pv = crw@prob_mat
+        pv = pv[!is.na(pv)]
+        for (cd in list(c(c0, d0), c(c0, c0), c(states[base[1], 1], 2), c(states[base[1], 1], states[base[1], 1]))) {
+          s_c = which(states[, 1] == cd[1])
+          by_state = dispersal(crw, origin = states[s_c, , drop = FALSE], dest = rep(cd[2], length(s_c)))
+          expect_equal(dispersal(crw, origin = cd[1], dest = cd[2]), sum(pv[s_c] * by_state), tolerance = 1e-12, label = lab)
+        }
+
+        crw$solver = "iter"
+        expect_equal(dispersal(crw, origin = states[rows, ], dest = dest), expected, tolerance = 1e-6, label = lab)
+      }
+    }
+  }
+})
+
 test_that("A (cell, heading) origin matrix needs one dest value per row, and dest is a vector", {
   res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE)
   crw = suppressWarnings(samc(res, res * 0 + 0.05, res * 0 + 0.1, model = crw_na_model(4, 2)))
@@ -797,7 +861,7 @@ test_that("A (cell, heading) origin matrix needs one dest value per row, and des
            "'dest' has ", n_dest, if (n_dest == 1) " value)" else " values)")
   }
 
-  for (fn in c("cond_passage", "visitation", "mortality")) {
+  for (fn in c("cond_passage", "visitation", "mortality", "dispersal")) {
     metric = get(fn)
     for (d in list(3, c(3, 9, 3), c(3, 9, 3, 9))) {
       expect_error(metric(crw, origin = origin, dest = d), msg(length(d)), fixed = TRUE, label = fn)
@@ -816,16 +880,7 @@ test_that("A (cell, heading) origin matrix needs one dest value per row, and des
     metric = get(fn)
     expect_error(metric(crw, origin = c(6, 2), dest = cm[3, , drop = FALSE]), msg_dest, fixed = TRUE, label = fn)
     expect_error(metric(crw, origin = 6, dest = cm[c(3, 9), ]), msg_dest, fixed = TRUE, label = fn)
-    if (fn != "dispersal") {
-      expect_error(metric(crw, origin = origin, dest = cm[3, , drop = FALSE]), msg_dest, fixed = TRUE, label = fn)
-      expect_error(metric(crw, origin = origin, dest = cm[c(3, 9), ]), msg_dest, fixed = TRUE, label = fn)
-    }
+    expect_error(metric(crw, origin = origin, dest = cm[3, , drop = FALSE]), msg_dest, fixed = TRUE, label = fn)
+    expect_error(metric(crw, origin = origin, dest = cm[c(3, 9), ]), msg_dest, fixed = TRUE, label = fn)
   }
-
-  # dispersal(samc, origin, dest) takes a vector origin only
-  msg_disp = "A (cell, heading) origin matrix is not currently supported for dispersal(samc, origin, dest)"
-  expect_error(dispersal(crw, origin = origin, dest = c(3, 9)), msg_disp, fixed = TRUE)
-  expect_error(dispersal(crw, origin = origin, dest = c(3, 9, 3, 9)), msg_disp, fixed = TRUE)
-  expect_error(dispersal(crw, origin = origin[1, , drop = FALSE], dest = 3), msg_disp, fixed = TRUE)
-  expect_length(dispersal(crw, origin = c(6, 2), dest = c(3, 9)), 2)
 })
