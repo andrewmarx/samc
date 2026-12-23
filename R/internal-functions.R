@@ -1305,21 +1305,17 @@
         # Distances only vary by row, so use the first cell of each row
         cn = (0:(nrows - 1)) * ncols + 1
 
-        adj = terra::adjacent(rast, cn, directions = dir, pairs = TRUE)
-
-        dist = terra::distance(
-            terra::xyFromCell(rast, adj[, 1]),
-            terra::xyFromCell(rast, adj[, 2]),
-            lonlat = TRUE, pairwise = TRUE)
-
-        # `dist` has one value per existing neighbor, ordered by cell and then by direction. With `pairs = FALSE` the
-        # result is a cell x direction matrix with NaN for missing neighbors. R fills matrices by column, so
-        # transpose to direction x cell to fill the non-NaN positions in the same order as `dist`, then transpose back.
+        # A cell x direction matrix of the neighbor cells, NaN for missing neighbors. Each existing neighbor is
+        # replaced by its distance from the cell of its row.
         adj = terra::adjacent(rast, cn, directions = dir, pairs = FALSE)
-        adj = t(adj)
+        nb = !is.nan(adj)
 
-        adj[!is.nan(adj)] = dist
-        adj = t(adj)
+        if (any(nb)) {
+            adj[nb] = terra::distance(
+                terra::xyFromCell(rast, cn[row(adj)[nb]]),
+                terra::xyFromCell(rast, adj[nb]),
+                lonlat = TRUE, pairwise = TRUE)
+        }
 
         if (dir == 4) {
             mat[, c(2, 4, 6, 8)] = adj
