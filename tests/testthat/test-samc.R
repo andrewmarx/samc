@@ -428,3 +428,48 @@ test_that("a transition function that gives 0 for every edge out of a cell gives
     }
   }
 })
+
+
+test_that("metrics give the same results for an init with integer values as for one with numeric values", {
+  res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 6, 4, 2, 7, 3, 5, 8, 1), 4, byrow = TRUE)
+  abs = res * 0 + 0.05
+  fid = res * 0 + 0.1
+  init_int = matrix(c(3L, 0L, 1L, 4L, 0L, 2L, 5L, 1L, 0L, 2L, 3L, 1L, 0L, 4L, 2L, 1L, 0L, 3L, 2L, 1L), 4, byrow = TRUE)
+  init_num = init_int + 0
+  model = list(fun = "1/mean(x)", dir = 8)
+
+  forms = list(
+    function(s, i) distribution(s, init = i, time = 3),
+    function(s, i) distribution(s, init = i, dest = 5, time = 3),
+    function(s, i) visitation(s, init = i, time = 3),
+    function(s, i) visitation(s, init = i),
+    function(s, i) visitation(s, init = i, dest = 5),
+    function(s, i) mortality(s, init = i, time = 3),
+    function(s, i) mortality(s, init = i, dest = 5, time = 3),
+    function(s, i) mortality(s, init = i),
+    function(s, i) mortality(s, init = i, dest = 5),
+    function(s, i) dispersal(s, init = i, dest = 5, time = 3),
+    function(s, i) dispersal(s, init = i, dest = 5),
+    function(s, i) survival(s, init = i))
+
+  # The values of a result, whatever the type of the maps
+  vals = function(x) if (inherits(x, "SpatRaster")) terra::values(x) else if (is.list(x)) lapply(x, vals) else x
+
+  rast_int = terra::rast(init_num)
+  terra::values(rast_int) = as.vector(t(init_int))
+  expect_true(is.integer(terra::values(rast_int)))
+
+  s_mat = suppressWarnings(samc(res, abs, fid, model = model))
+  s_rast = suppressWarnings(samc(terra::rast(res), terra::rast(abs), terra::rast(fid), model = model))
+
+  for (solver in c("direct", "iter")) {
+    s_mat$solver = solver
+    s_rast$solver = solver
+
+    for (f in forms) {
+      expect_identical(vals(f(s_mat, init_int)), vals(f(s_mat, init_num)))
+      expect_identical(vals(f(s_rast, rast_int)), vals(f(s_rast, terra::rast(init_num))))
+      expect_identical(vals(f(s_rast, as.vector(t(init_int)))), vals(f(s_rast, as.vector(t(init_num)))))
+    }
+  }
+})
