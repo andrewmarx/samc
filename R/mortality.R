@@ -416,17 +416,26 @@ setMethod(
     function(samc, origin, dest) {
         .disable_conv(samc)
 
-        if (length(origin) != length(dest))
-            stop("The 'origin' and 'dest' parameters must have the same number of values", call. = FALSE)
-
         origin = .process_locations(samc, origin)
         dest = .process_locations(samc, dest)
 
-        results = vector(mode = "numeric", length = length(origin))
+        n_origin = .validate_origin_dest(origin, dest)
 
-        for (d in unique(dest)) {
-            vis = visitation(samc, dest = d)
-            results[dest == d] = vis[origin[dest == d]]
+        results = vector(mode = "numeric", length = n_origin)
+
+        if (is.matrix(origin)) {
+            # The visitation from each CRW state of the (cell, heading) rows
+            states = .crw_states(samc, origin)
+
+            for (s in unique(states)) {
+                vis = visitation(samc, origin = origin[match(s, states), , drop = FALSE])
+                results[states == s] = vis[dest[states == s]]
+            }
+        } else {
+            for (d in unique(dest)) {
+                vis = visitation(samc, dest = d)
+                results[dest == d] = vis[origin[dest == d]]
+            }
         }
         names(results) = samc$names[dest]
 

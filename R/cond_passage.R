@@ -153,22 +153,11 @@ setMethod(
     function(samc, origin, dest) {
         .disable_conv(samc)
 
-        directional = FALSE
-        n_origin = 0
-
-        if (is(origin, "matrix")) {
-            directional = TRUE
-            n_origin = nrow(origin)
-            if (nrow(origin) != length(dest))
-                stop("The 'origin' and 'dest' parameters must have the same number of rows", call. = FALSE)
-        } else {
-            n_origin = length(origin)
-            if (length(origin) != length(dest))
-                stop("The 'origin' and 'dest' parameters must have the same number of values", call. = FALSE)
-        }
-
         origin = .process_locations(samc, origin)
         dest = .process_locations(samc, dest)
+
+        n_origin = .validate_origin_dest(origin, dest)
+        directional = is.matrix(origin)
 
         result = vector(mode = "numeric", length = n_origin)
 

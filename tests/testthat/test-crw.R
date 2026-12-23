@@ -705,3 +705,127 @@ test_that("cond_passage() gives the results for a (cell, heading) origin matrix 
     }
   }
 })
+
+
+# visitation() and mortality() from each CRW state to each cell, from F = (I - Q)^-1 on the CRW state space. The
+# absorption of a state is the total absorption of its cell.
+crw_dense_vis_mort = function(samc_obj) {
+  q = as.matrix(samc_obj$q_matrix)
+  f = solve(diag(nrow(q)) - q)
+  cells = samc_obj@crw_map[, 1]
+
+  list(visitation = t(apply(f, 1, function(x) tapply(x, cells, sum))),
+       mortality = t(apply(f, 1, function(x) tapply(x * samc_obj@data@t_abs, cells, sum))))
+}
+
+test_that("visitation() and mortality() give the results for a (cell, heading) origin matrix in row order", {
+  for (res in list(matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE),
+                   matrix(c(NA, 2, 3, 4, 5, 6, 7, 8, 9, 1, NA, 3), 3, byrow = TRUE))) {
+    mk = crw_na_mask(res)
+    abs = matrix(seq(0.02, 0.13, length.out = 12), 3) * mk
+    fid = matrix(seq(0.2, 0.05, length.out = 12), 3, byrow = TRUE) * mk
+
+    for (dir in c(4, 8)) {
+      for (kappa in c(0, 2)) {
+        crw = suppressWarnings(samc(res, abs, fid, model = crw_na_model(dir, kappa)))
+        states = crw@crw_map
+        dense = crw_dense_vis_mort(crw)
+
+        # States from across the map in decreasing order and destinations that are not grouped, including the cell of
+        # the origin; a repeated row with a different destination; and all the states of one cell with the same
+        # destination
+        rows = rev(round(seq(1, nrow(states), length.out = 6)))
+        c0 = as.integer(names(which.max(table(states[, 1]))))
+        d0 = if (c0 == 2) 6 else 2
+        same_cell = which(states[, 1] == c0)
+        n_base = length(rows) + 1
+        rows = c(rows, rows[2], same_cell)
+        dest = c(6, 6, 2, states[rows[4], 1], 2, 2, 2, rep(d0, length(same_cell)))
+
+        for (fn in c("visitation", "mortality")) {
+          metric = get(fn)
+          lab = paste(fn, "dir", dir, "kappa", kappa, "NA", anyNA(res))
+
+          single = numeric(length(rows))
+          for (i in seq_along(rows)) {
+            single[i] = metric(crw, origin = states[rows[i], , drop = FALSE])[dest[i]]
+          }
+          expect_true(length(unique(round(single, 8))) >= 4, label = lab)
+          expect_false(isTRUE(all.equal(single[2], single[7])), label = lab)
+          expect_true(length(unique(round(single[-seq_len(n_base)], 10))) > 1, label = lab)
+          expect_equal(single, dense[[fn]][cbind(rows, dest)], tolerance = 1e-10, label = lab)
+
+          expect_equal(unname(metric(crw, origin = states[rows, ], dest = dest)), single, tolerance = 1e-12, label = lab)
+          expect_equal(unname(metric(crw, origin = states[rev(rows), ], dest = rev(dest))), rev(single), tolerance = 1e-12,
+                       label = lab)
+          expect_equal(unname(metric(crw, origin = states[rows[3], , drop = FALSE], dest = dest[3])), single[3],
+                       tolerance = 1e-12, label = lab)
+        }
+      }
+    }
+  }
+})
+
+test_that("mortality() gives the same names and absorption types for a (cell, heading) origin matrix as for a vector", {
+  res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE)
+  abs_a = matrix(seq(0.01, 0.06, length.out = 12), 3)
+  abs_b = matrix(seq(0.07, 0.02, length.out = 12), 3, byrow = TRUE)
+  crw = suppressWarnings(samc(res, abs_a + abs_b, res * 0 + 0.1, model = crw_na_model(8, 2)))
+  crw@names = paste0("c", seq_len(crw@nodes))
+  crw$abs_states = list(a = abs_a, b = abs_b)
+
+  rows = c(30, 4, 17, 4)
+  dest = c(2, 9, 2, 12)
+  origin = crw@crw_map[rows, ]
+
+  mort = mortality(crw, origin = origin, dest = dest)
+  expect_named(mort, c("total", "a", "b"))
+  for (n in names(mort)) {
+    expect_identical(names(mort[[n]]), names(mortality(crw, origin = origin[, 1], dest = dest)[[n]]))
+    expect_identical(names(mort[[n]]), crw@names[dest])
+    single = vapply(seq_along(rows), function(i) mortality(crw, origin = origin[i, , drop = FALSE])[[n]][dest[i]], numeric(1))
+    expect_equal(unname(mort[[n]]), single, tolerance = 1e-12, label = n)
+  }
+})
+
+test_that("A (cell, heading) origin matrix needs one dest value per row, and dest is a vector", {
+  res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE)
+  crw = suppressWarnings(samc(res, res * 0 + 0.05, res * 0 + 0.1, model = crw_na_model(4, 2)))
+  origin = crw@crw_map[c(5, 20), ]
+  msg = function(n_dest) {
+    paste0("The 'dest' parameter must have one value for each row of the 'origin' matrix (the matrix has 2 rows and ",
+           "'dest' has ", n_dest, if (n_dest == 1) " value)" else " values)")
+  }
+
+  for (fn in c("cond_passage", "visitation", "mortality")) {
+    metric = get(fn)
+    for (d in list(3, c(3, 9, 3), c(3, 9, 3, 9))) {
+      expect_error(metric(crw, origin = origin, dest = d), msg(length(d)), fixed = TRUE, label = fn)
+    }
+    expect_error(metric(crw, origin = origin[1, , drop = FALSE], dest = c(3, 9)), "the matrix has 1 row and 'dest' has 2 values",
+                 fixed = TRUE, label = fn)
+    expect_error(metric(crw, origin = c(6, 2), dest = 3), "The 'origin' and 'dest' parameters must have the same number of values",
+                 fixed = TRUE, label = fn)
+  }
+
+  # A (cell, heading) matrix is not a dest
+  msg_dest = paste0("The 'dest' parameter must be a vector of locations; a (cell, heading) matrix is not supported for 'dest' ",
+                    "when 'origin' is given")
+  cm = crw@crw_map
+  for (fn in c("cond_passage", "visitation", "mortality", "dispersal")) {
+    metric = get(fn)
+    expect_error(metric(crw, origin = c(6, 2), dest = cm[3, , drop = FALSE]), msg_dest, fixed = TRUE, label = fn)
+    expect_error(metric(crw, origin = 6, dest = cm[c(3, 9), ]), msg_dest, fixed = TRUE, label = fn)
+    if (fn != "dispersal") {
+      expect_error(metric(crw, origin = origin, dest = cm[3, , drop = FALSE]), msg_dest, fixed = TRUE, label = fn)
+      expect_error(metric(crw, origin = origin, dest = cm[c(3, 9), ]), msg_dest, fixed = TRUE, label = fn)
+    }
+  }
+
+  # dispersal(samc, origin, dest) takes a vector origin only
+  msg_disp = "A (cell, heading) origin matrix is not currently supported for dispersal(samc, origin, dest)"
+  expect_error(dispersal(crw, origin = origin, dest = c(3, 9)), msg_disp, fixed = TRUE)
+  expect_error(dispersal(crw, origin = origin, dest = c(3, 9, 3, 9)), msg_disp, fixed = TRUE)
+  expect_error(dispersal(crw, origin = origin[1, , drop = FALSE], dest = 3), msg_disp, fixed = TRUE)
+  expect_length(dispersal(crw, origin = c(6, 2), dest = c(3, 9)), 2)
+})

@@ -306,10 +306,12 @@ setMethod(
         origin = .process_locations(samc, origin)
         dest = .process_locations(samc, dest)
 
-        if (length(origin) != length(dest))
-            stop("The 'origin' and 'dest' parameters must have the same number of values", call. = FALSE)
+        if (is.matrix(origin))
+            stop("A (cell, heading) origin matrix is not currently supported for dispersal(samc, origin, dest)", call. = FALSE)
 
-        result = vector(mode = "numeric", length = length(origin))
+        n_origin = .validate_origin_dest(origin, dest)
+
+        result = vector(mode = "numeric", length = n_origin)
 
         for (d in unique(dest)) {
             # Using dispersal(samc, dest) because dispersal(samc, origin) is not optimized

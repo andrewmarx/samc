@@ -413,15 +413,19 @@ setMethod(
         origin = .process_locations(samc, origin)
         dest = .process_locations(samc, dest)
 
-        if (length(origin) != length(dest))
-            stop("The 'origin' and 'dest' parameters must have the same number of values", call. = FALSE)
+        n_origin = .validate_origin_dest(origin, dest)
 
-        result = vector(mode = "numeric", length = length(origin))
+        # One key per origin: the location, or the CRW state of each (cell, heading) row
+        key = if (is.matrix(origin)) .crw_states(samc, origin) else origin
 
-        for (o in unique(origin)) {
+        result = vector(mode = "numeric", length = n_origin)
+
+        for (k in unique(key)) {
+            o = if (is.matrix(origin)) origin[match(k, key), , drop = FALSE] else k
+
             # Using visitiation(samc, origin) because visitation(samc, dest) involves an extra transpose operation
             t = visitation(samc, origin = o)
-            result[origin == o] = t[dest[origin == o]]
+            result[key == k] = t[dest[key == k]]
         }
 
         return(result)
