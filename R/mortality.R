@@ -212,10 +212,10 @@ setMethod(
     function(samc, dest, time) {
         .disable_conv(samc)
 
-        if (length(dest) != 1)
+        if (!is.matrix(dest) && length(dest) != 1)
             stop("dest can only contain a single location for this version of the function", call. = FALSE)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
         .validate_time_steps(time)
 
         q = samc$q_matrix
@@ -262,7 +262,7 @@ setMethod(
     function(samc, origin, dest, time) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         mort = mortality(samc, origin = origin, time = time)
 
@@ -312,7 +312,7 @@ setMethod(
     function(samc, init, dest, time) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         res = mortality(samc, init, time = time)
 
@@ -389,7 +389,7 @@ setMethod(
     function(samc, dest) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         vis = visitation(samc, dest = dest)
         names(vis) = samc$names
@@ -417,7 +417,7 @@ setMethod(
         .disable_conv(samc)
 
         origin = .process_locations(samc, origin)
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         n_origin = .validate_origin_dest(origin, dest)
 
@@ -483,7 +483,7 @@ setMethod(
     function(samc, init, dest) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         vis = visitation(samc, init)
 

@@ -873,8 +873,7 @@ test_that("A (cell, heading) origin matrix needs one dest value per row, and des
   }
 
   # A (cell, heading) matrix is not a dest
-  msg_dest = paste0("The 'dest' parameter must be a vector of locations; a (cell, heading) matrix is not supported for 'dest' ",
-                    "when 'origin' is given")
+  msg_dest = "The 'dest' parameter must be a vector of locations; a (cell, heading) matrix is not supported for 'dest'"
   cm = crw@crw_map
   for (fn in c("cond_passage", "visitation", "mortality", "dispersal")) {
     metric = get(fn)
@@ -883,4 +882,66 @@ test_that("A (cell, heading) origin matrix needs one dest value per row, and des
     expect_error(metric(crw, origin = origin, dest = cm[3, , drop = FALSE]), msg_dest, fixed = TRUE, label = fn)
     expect_error(metric(crw, origin = origin, dest = cm[c(3, 9), ]), msg_dest, fixed = TRUE, label = fn)
   }
+})
+
+test_that("A (cell, heading) matrix is an error for dest in every metric form", {
+  res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3), 3, byrow = TRUE)
+  crw = suppressWarnings(samc(res, res * 0 + 0.05, res * 0 + 0.1, model = crw_na_model(4, 2)))
+  rw = suppressWarnings(samc(res, res * 0 + 0.05, res * 0 + 0.1, model = list(fun = "1/mean(x)", dir = 4, sym = TRUE)))
+  msg_dest = "The 'dest' parameter must be a vector of locations; a (cell, heading) matrix is not supported for 'dest'"
+  msg_rw = "matrix inputs are not valid for RW models"
+  cm = crw@crw_map
+  init = rep(1 / nrow(cm), nrow(cm))
+  origin = c(6, 2)
+  origin_m = cm[5, , drop = FALSE]
+
+  # Each form: the metric and its arguments other than dest
+  forms = list(
+    list("cond_passage", list()),
+    list("cond_passage", list(origin = origin)),
+    list("cond_passage", list(origin = origin_m)),
+    list("visitation", list()),
+    list("visitation", list(time = 3)),
+    list("visitation", list(init = init)),
+    list("visitation", list(origin = origin)),
+    list("visitation", list(origin = origin_m)),
+    list("visitation", list(origin = 6, time = 3)),
+    list("visitation", list(origin = origin_m, time = 3)),
+    list("visitation_net", list(origin = 6)),
+    list("visitation_net", list(init = init)),
+    list("mortality", list()),
+    list("mortality", list(time = 3)),
+    list("mortality", list(init = init)),
+    list("mortality", list(init = init, time = 3)),
+    list("mortality", list(origin = origin)),
+    list("mortality", list(origin = origin_m)),
+    list("mortality", list(origin = 6, time = 3)),
+    list("mortality", list(origin = origin_m, time = 3)),
+    list("dispersal", list()),
+    list("dispersal", list(time = 3)),
+    list("dispersal", list(init = init)),
+    list("dispersal", list(init = init, time = 3)),
+    list("dispersal", list(origin = origin)),
+    list("dispersal", list(origin = origin_m)),
+    list("dispersal", list(origin = 6, time = 3)),
+    list("dispersal", list(origin = origin_m, time = 3)),
+    list("distribution", list(time = 3)),
+    list("distribution", list(init = init, time = 3)),
+    list("distribution", list(origin = 6, time = 3)),
+    list("distribution", list(origin = origin_m, time = 3))
+  )
+
+  for (d in list(cm[3, , drop = FALSE], cm[c(3, 9), ])) {
+    for (form in forms) {
+      label = paste0(form[[1]], "(", paste(names(form[[2]]), collapse = ", "), ", dest) with ", nrow(d), " dest row(s)")
+      suppressWarnings(
+        expect_error(do.call(form[[1]], c(list(crw), form[[2]], list(dest = d))), msg_dest, fixed = TRUE, label = label)
+      )
+    }
+  }
+
+  # RW models do not accept matrix locations
+  expect_error(visitation(rw, dest = matrix(c(3, 2), 1)), msg_rw, fixed = TRUE)
+  expect_error(visitation(rw, origin = 6, dest = matrix(c(3, 2, 4, 1), 2)), msg_rw, fixed = TRUE)
+  expect_error(dispersal(rw, origin = 6, dest = matrix(c(3, 2), 1), time = 3), msg_rw, fixed = TRUE)
 })

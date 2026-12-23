@@ -83,10 +83,10 @@ setGeneric(
     if (samc@clumps > 1)
         stop("This function cannot be used with discontinuous data", call. = FALSE)
 
-    if (length(dest) != 1)
+    if (!is.matrix(dest) && length(dest) != 1)
         stop("dest must be a single location that refers to a cell in the landscape", call. = FALSE)
 
-    dest = .process_locations(samc, dest)
+    dest = .process_dest(samc, dest)
 
     if (.is_rw(samc)) {
         vec = logical(samc@nodes)
@@ -154,7 +154,7 @@ setMethod(
         .disable_conv(samc)
 
         origin = .process_locations(samc, origin)
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         n_origin = .validate_origin_dest(origin, dest)
         directional = is.matrix(origin)
@@ -204,7 +204,7 @@ setMethod(
             stop("The 'origin' and 'dest' parameters must have the same number of values", call. = FALSE)
 
         origin = .process_locations(samc, origin)
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         result = vector(mode = "numeric", length = length(origin))
 

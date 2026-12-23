@@ -24,6 +24,24 @@
 }
 
 
+#' Process dest inputs
+#'
+#' Process dest location inputs. A dest is a vector of locations, so a
+#' (cell, heading) matrix gives an error for models that accept matrix locations.
+#'
+#' @param samc A samc-class object
+#' @param dest A vector of integers or character names
+#' @noRd
+#'
+.process_dest = function(samc, dest) {
+    if (is.matrix(dest) && .is_crw(samc)) {
+        stop("The 'dest' parameter must be a vector of locations; a (cell, heading) matrix is not supported for 'dest'", call. = FALSE)
+    }
+
+    .process_locations(samc, dest)
+}
+
+
 #' Process RW location inputs
 #'
 #' Process RW location inputs

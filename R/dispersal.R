@@ -138,10 +138,10 @@ setMethod(
     function(samc, dest, time) {
         .disable_conv(samc)
 
-        if (length(dest) != 1)
+        if (!is.matrix(dest) && length(dest) != 1)
             stop("dest can only contain a single location for this version of the function", call. = FALSE)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
         .validate_time_steps(time)
 
         if (.is_rw(samc)) {
@@ -199,10 +199,10 @@ setMethod(
     function(samc, init, dest, time) {
         .disable_conv(samc)
 
-        if (length(dest) != 1)
+        if (!is.matrix(dest) && length(dest) != 1)
             stop("dest can only contain a single location for this version of the function", call. = FALSE)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         pv = .process_init(samc, init)
 
@@ -276,7 +276,7 @@ setMethod(
     function(samc, dest) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         if (.is_crw(samc)) {
             pv = samc@prob_mat
@@ -304,7 +304,7 @@ setMethod(
         .disable_conv(samc)
 
         origin = .process_locations(samc, origin)
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         n_origin = .validate_origin_dest(origin, dest)
 
@@ -370,7 +370,7 @@ setMethod(
 
         if (.is_crw(samc)) {
             # init is per state, so use the per-state probabilities
-            dest = .process_locations(samc, dest)
+            dest = .process_dest(samc, dest)
             return(as.numeric(pv %*% .dispersal_dest_crw(samc, dest)))
         }
 

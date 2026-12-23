@@ -357,8 +357,7 @@
 
 #' Validate paired origin and dest locations
 #'
-#' Checks that dest is a vector of locations and that there is one dest value
-#' for each origin. A (cell, heading) matrix as dest gives an error. Each row of
+#' Checks that there is one dest value for each origin. Each row of
 #' a (cell, heading) origin matrix is one origin; for any other origin, each
 #' value is one origin. Used with locations from `.process_locations()`.
 #'
@@ -367,12 +366,6 @@
 #' @return The number of origins, invisibly
 #' @noRd
 .validate_origin_dest = function(origin, dest) {
-    if (is.matrix(dest)) {
-        stop(
-            "The 'dest' parameter must be a vector of locations; a (cell, heading) matrix is not supported for 'dest' when 'origin' is given",
-            call. = FALSE)
-    }
-
     if (is.matrix(origin)) {
         n = nrow(origin)
         if (n != length(dest)) {

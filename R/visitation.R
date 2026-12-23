@@ -209,10 +209,10 @@ setMethod(
     function(samc, dest, time) {
         .disable_conv(samc)
 
-        if (length(dest) != 1)
+        if (!is.matrix(dest) && length(dest) != 1)
             stop("dest can only contain a single location for this version of the function", call. = FALSE)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
         .validate_time_steps(time)
 
         q = samc$q_matrix
@@ -255,7 +255,7 @@ setMethod(
     function(samc, origin, dest, time) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         ft = visitation(samc, origin = origin, time = time)
 
@@ -368,14 +368,10 @@ setMethod(
     function(samc, dest) {
         .disable_conv(samc)
 
-        if (is.matrix(dest)) {
+        if (!is.matrix(dest) && length(dest) != 1)
+            stop("dest can only contain a single location for this version of the function", call. = FALSE)
 
-        } else {
-            if (length(dest) != 1)
-                stop("dest can only contain a single location for this version of the function", call. = FALSE)
-        }
-
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         if (.is_rw(samc)) {
             vec = numeric(samc@nodes)
@@ -411,7 +407,7 @@ setMethod(
         .disable_conv(samc)
 
         origin = .process_locations(samc, origin)
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         n_origin = .validate_origin_dest(origin, dest)
 
@@ -474,7 +470,7 @@ setMethod(
     function(samc, init, dest) {
         .disable_conv(samc)
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
 
         vis = visitation(samc, init)
 
@@ -531,11 +527,11 @@ setMethod(
     signature(samc = "samc", init = "missing", origin = "location", dest = "location"),
     function(samc, origin, dest) {
         warning("Version 4 of the package updated the usage of this function and is no longer compatable with older usage. See NEWS.md for details.", call. = FALSE)
-        if (length(dest) != 1) {
+        if (!is.matrix(dest) && length(dest) != 1) {
             stop("dest can only contain a single location for this version of the function", call. = FALSE)
         }
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
         res = visitation_net(samc, origin = origin)
 
         return(res[dest])
@@ -593,11 +589,11 @@ setMethod(
     "visitation_net",
     signature(samc = "samc", init = "ANY", origin = "missing", dest = "location"),
     function(samc, init, dest) {
-        if (length(dest) != 1) {
+        if (!is.matrix(dest) && length(dest) != 1) {
             stop("dest can only contain a single location for this version of the function", call. = FALSE)
         }
 
-        dest = .process_locations(samc, dest)
+        dest = .process_dest(samc, dest)
         res = visitation_net(samc, init = init)
 
         return(res[dest])
