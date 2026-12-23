@@ -706,6 +706,95 @@ test_that("cond_passage() gives the results for a (cell, heading) origin matrix 
   }
 })
 
+# cond_passage() from each CRW state, from the chain conditioned on reaching the dest cell (Doob h-transform) on the
+# CRW state space. With S the states of the dest cell and T the other states, the probability of reaching S solves
+# (I - Q_TT) h_T = Q_TS 1 (crw_disp_ref_states()), with h_S = 1. The conditioned chain moves from i in T to j with
+# probability Q_ij h_j / h_i, and its mean number of steps to reach S solves (I - Qc_TT) t_T = 1, with t_S = 0.
+crw_cond_ref_states = function(samc_obj, dest) {
+  q = as.matrix(samc_obj$q_matrix)
+  S = samc_obj@crw_map[, 1] == dest
+  h = crw_disp_ref_states(samc_obj, dest)
+  h[S] = 1
+
+  qc = q[!S, !S] * outer(1 / h[!S], h[!S])
+  tm = numeric(nrow(q))
+  tm[!S] = solve(diag(sum(!S)) - qc, rep(1, sum(!S)))
+  list(h = h, t = tm)
+}
+
+# Per cell, for a walker whose heading in each cell follows samc_obj@prob_mat: the mean number of steps of the walks
+# that reach the dest cell, sum(w * h * t) / sum(w * h) over the states of the cell with weights w
+crw_cond_ref = function(samc_obj, dest) {
+  pv = samc_obj@prob_mat
+  pv = pv[!is.na(pv)]
+  ref = crw_cond_ref_states(samc_obj, dest)
+  cells = samc_obj@crw_map[, 1]
+
+  as.vector(tapply(pv * ref$h * ref$t, cells, sum) / tapply(pv * ref$h, cells, sum))
+}
+
+test_that("cond_passage() for CRW models matches the chain conditioned on reaching the dest cell", {
+  res = matrix(c(3, 7, 1, 9, 4, 2, 8, 5, 6, 1, 4, 9, 2, 7, 3, 5, 1, 6, 8, 2), 4, byrow = TRUE)
+  res_na = res
+  res_na[1, 1] = NA
+  res_na[3, 4] = NA
+
+  for (r in list(res, res_na)) {
+    mk = crw_na_mask(r)
+    abs = matrix(seq(0.02, 0.13, length.out = 20), 4) * mk
+    fid = matrix(seq(0.2, 0.05, length.out = 20), 4, byrow = TRUE) * mk
+
+    for (dir in c(4, 8)) {
+      for (kappa in c(0, 3)) {
+        crw = suppressWarnings(samc(r, abs, fid, model = crw_na_model(dir, kappa)))
+        states = crw@crw_map
+        n = crw@nodes
+        lab = paste("dir", dir, "kappa", kappa, "NA", anyNA(r))
+
+        d1 = 7
+        d2 = n
+        ref = list(crw_cond_ref_states(crw, d1), crw_cond_ref_states(crw, d2))
+        ref_t = function(rows, dest) vapply(seq_along(rows), function(i) ref[[match(dest[i], c(d1, d2))]]$t[rows[i]], numeric(1))
+
+        # All the states of one cell with the same dest; a state of the dest cell; states from across the map in
+        # decreasing order with dests that are not grouped; and a repeated row with a different dest
+        c0 = as.integer(names(which.max(table(states[states[, 1] != d1, 1]))))
+        same_cell = which(states[, 1] == c0)
+        at_dest = which(states[, 1] == d1)[1]
+        base = rev(round(seq(1, nrow(states), length.out = 6)))
+        rows = c(same_cell, at_dest, base, base[2])
+        dest = c(rep(d1, length(same_cell)), d1, rep(c(d1, d2), 3), d1)
+        i_same = seq_along(same_cell)
+        i_dest = length(same_cell) + 1
+        i_base = i_dest + seq_along(base)
+
+        expected = ref_t(rows, dest)
+        result = cond_passage(crw, origin = states[rows, ], dest = dest)
+        expect_equal(result, expected, tolerance = 1e-9, label = lab)
+        expect_true(length(unique(round(result[i_same], 8))) > 1, label = lab)
+        expect_identical(result[i_dest], 0, label = lab)
+        expect_true(length(unique(round(result[i_base], 8))) >= 4, label = lab)
+        expect_false(isTRUE(all.equal(result[i_base[2]], result[length(rows)])), label = lab)
+
+        expect_equal(cond_passage(crw, origin = states[rev(rows), ], dest = rev(dest)), rev(expected), tolerance = 1e-9,
+                     label = lab)
+
+        # From a cell, the headings are combined with the heading weights of the model
+        ref_c = list(crw_cond_ref(crw, d1), crw_cond_ref(crw, d2))
+        o = c(c0, d1, 1, n, c0, d1)
+        od = c(d1, d1, d2, d2, d2, d2)
+        expected_c = vapply(seq_along(o), function(i) ref_c[[match(od[i], c(d1, d2))]][o[i]], numeric(1))
+        expect_equal(cond_passage(crw, origin = o, dest = od), expected_c, tolerance = 1e-9, label = lab)
+        expect_identical(cond_passage(crw, origin = o[c(2, 4)], dest = od[c(2, 4)]), c(0, 0), label = lab)
+
+        for (i in 1:2) {
+          expect_equal(unname(cond_passage(crw, dest = c(d1, d2)[i])), ref_c[[i]], tolerance = 1e-9, label = lab)
+        }
+      }
+    }
+  }
+})
+
 
 # visitation() and mortality() from each CRW state to each cell, from F = (I - Q)^-1 on the CRW state space. The
 # absorption of a state is the total absorption of its cell.
