@@ -923,6 +923,10 @@
     dim(t2) = c(dir, n)
     t2 = t(t2)
 
+    # Edges with a non-zero transition value (FALSE where there is no edge), and the edges with a transition value of 0
+    nz = !is.na(t2) & t2 != 0
+    zero = which(!is.na(t2) & t2 == 0)
+
     # One matrix column per (destination, dv), one row per entry slot as in .rw_block(): the slots are ascending in
     # row (edge) number, since edges are numbered in cell order (except next to halo columns, sorted below)
     slot_x = matrix(NA_real_, dir + 1L, dir * n)
@@ -935,20 +939,23 @@
         kq = if (length(kappa) == 1L) kappa else kappa[q]
 
         # Von Mises weights are exp(kappa * cos(turn)) up to a constant that cancels when the row is normalized by
-        # rs. Shifting by the smallest available turn (the largest cosine over the edges leaving p2, 1 if there are
-        # none) makes the largest weight exactly 1, so rows can't underflow to 0/0 when straight ahead is unavailable
-        # (e.g., at the edge of the map), and very large kappa converges to the smallest available turn.
+        # rs. Shifting by the smallest turn to an edge with a non-zero transition value (the largest cosine over those
+        # edges leaving p2, 1 if there are none) makes the largest of their exp() factors exactly 1, so rows can't
+        # underflow to 0/0 when straight ahead is unavailable (e.g., at the edge of the map) or has a transition value
+        # of 0, and very large kappa converges to the smallest such turn.
         cm = cos_mat[dd, ]
         cmax = rep(-Inf, n)
         for (dv in seq_len(dir)) {
-            u = !is.na(t2[, dv]) & cm[dv] > cmax
+            u = nz[, dv] & cm[dv] > cmax
             cmax[u] = cm[dv]
         }
         cmax[cmax == -Inf] = 1
 
         # tr * exp(kappa * (cos - cos_max)), the row sum accumulated in dv order, then (-w * vals) / rs. Changing
-        # the order of operations would change the values in the last bits.
+        # the order of operations would change the values in the last bits. Edges with a transition value of 0 have a
+        # weight of exactly 0: their shifted cosine can be positive, and its exp() can overflow to Inf.
         wt = t2 * exp(kq * (rep(cm, each = n) - cmax))
+        wt[zero] = 0
         rs = numeric(n)
         for (dv in seq_len(dir)) {
             w = wt[, dv]
@@ -963,7 +970,7 @@
         slot_x[slot, ] = t((-wt * vals[q]) / rs)
         slot_i[slot, ] = ie
     }
-    rm(wt, w, t2)
+    rm(wt, w, t2, nz, zero)
 
     ie = e2
     ie[rep(is.na(vals[dest]), each = dir)] = NA

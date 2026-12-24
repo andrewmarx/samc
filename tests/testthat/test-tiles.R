@@ -515,6 +515,21 @@ tiles_layers_bounds$abs[tiles_bounds$abs0] = 0
 tiles_layers_bounds$abs[is.na(tiles_res_crw)] = NA
 tiles_layers_bounds$fid[is.na(tiles_res_crw)] = NA
 
+# Moves with a transition value of 0 on the straightest heading: east out of the centre of a 3 x 3 map (from 5 to 6),
+# and a dead end (the cell with value 3) where every move but the reverse goes into a barrier cell (value 9)
+tiles_res_ahead = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9), 3, byrow = TRUE)
+tiles_zero_ahead = function(edge, layers, args) {
+    a = layers[[1]][edge$from_cell]
+    b = layers[[1]][edge$to_cell]
+    if (isTRUE(a == 5 && b == 6)) 0 else 2 / ((a + b) * edge$distance)
+}
+tiles_res_dead = matrix(c(9, 9, 9, 9, 1, 2, 3, 9, 9, 9, 9, 9), 3, byrow = TRUE)
+tiles_zero_dead = function(edge, layers, args) {
+    a = layers[[1]][edge$from_cell]
+    b = layers[[1]][edge$to_cell]
+    if (isTRUE(b == 9 && a != 9)) 0 else 2 / ((a + b) * edge$distance)
+}
+
 tiles_crw_cases = list(
     list(name = "NA cells, rows and columns, NA fidelity at data cells, kappa raster", dirs = c(4, 8),
          layers = tiles_layers_fid_na_crw, kappa = tiles_kappa),
@@ -528,6 +543,11 @@ tiles_crw_cases = list(
     list(name = "fidelity and absorption of exactly 0 and 1", dirs = c(4, 8), layers = tiles_layers_bounds, nonempty = TRUE),
     list(name = "fidelity and absorption of exactly 0 and 1, kappa raster with very large values", dirs = c(4, 8),
          layers = tiles_layers_bounds, kappa = tiles_kappa_large, nonempty = TRUE),
+    list(name = "0 on the straightest move, kappa = 1e6", dirs = c(4, 8), layers = tiles_layers(tiles_res_ahead),
+         fun = tiles_zero_ahead, kappa = 1e6, nonempty = TRUE),
+    list(name = "dead end with 0 for every move but the reverse, kappa raster with very large values", dirs = c(4, 8),
+         layers = tiles_layers(tiles_res_dead), fun = tiles_zero_dead,
+         kappa = matrix(c(1e6, 0, 744, 1e5, 1e5, 1e6, 0, 500, 2, 1000, 1e6, 1e5), 3, byrow = TRUE), nonempty = TRUE),
     list(name = "global lonlat", dirs = 4, layers = tiles_layers(tiles_res_edges), ext = tiles_global,
          crs = "EPSG:4326"),
     list(name = "global lonlat non-symmetric, kappa raster", layers = tiles_layers(tiles_res_edges), fun = tiles_asym,

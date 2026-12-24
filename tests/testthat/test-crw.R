@@ -281,7 +281,10 @@ for (dir in c(4, 8)) {
 # heading order. `fun` is the transition function of the values of the two cells, divided by the step length. The
 # probability from state (q, dd), which moves into cell p, to state (p, dv) is
 # (1 - fid[q] - abs[q]) * tr(p, dv) * exp(kappa[q] * cos(turn from dd to dv)), normalized over the states of p; the
-# probability of staying in a state is the fidelity of its cell.
+# probability of staying in a state is the fidelity of its cell. The exponent is shifted by the largest cosine over the
+# states of p with a non-zero transition value, kappa[q] * (cos - cos_max), so that the reference is stable for any
+# kappa; states with a transition value of 0 get probability 0. The cosine of the turn between headings h1 and h2 is
+# (h1 . h2) / (|h1| |h2|).
 crw_na_ref = function(res, abs, fid, dir, kappa, fun) {
   nr = nrow(res)
   nc = ncol(res)
@@ -295,8 +298,7 @@ crw_na_ref = function(res, abs, fid, dir, kappa, fun) {
   f = as.vector(t(fid))
   k = if (is.matrix(kappa)) as.vector(t(kappa)) else rep(kappa, length(v))
   heading = cbind(steps[, 2], -steps[, 1])
-  heading = heading / sqrt(rowSums(heading^2))
-  cos_turn = heading %*% t(heading)
+  cos_turn = (heading %*% t(heading)) / tcrossprod(sqrt(rowSums(heading^2)))
 
   cell = integer(0)
   hd = integer(0)
@@ -322,7 +324,9 @@ crw_na_ref = function(res, abs, fid, dir, kappa, fun) {
   q = matrix(0, ns, ns)
   for (s in seq_len(ns)) {
     out = which(cell == to[s])
-    w = tr[out] * exp(k[cell[s]] * cos_turn[hd[s], hd[out]])
+    out = out[tr[out] != 0]
+    cs = cos_turn[hd[s], hd[out]]
+    w = tr[out] * exp(k[cell[s]] * (cs - max(cs)))
     q[s, out] = (1 - f[cell[s]] - a[cell[s]]) * w / sum(w)
     q[s, s] = f[cell[s]]
   }
@@ -367,6 +371,52 @@ for (nm in c("mask2", "scattered")) {
                        tolerance = 1e-10)
         }
       }
+    })
+  }
+}
+
+# Moves with a transition value of 0 on the straightest heading: east out of the centre of a 3 x 3 map (from 5 to 6),
+# for a walker that enters the centre from the west; and a dead end (the cell with value 3) where every move but the
+# reverse (west) goes into a barrier cell (value 9), with a transition value of 0, for a walker that enters it from
+# the west. The kappa rasters have large values at the cells the walker enters from.
+crw_zero_maps = list(
+  ahead = list(res = matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9), 3, byrow = TRUE),
+               fun = function(x) if (isTRUE(x[1] == 5 && x[2] == 6)) 0 else 1 / mean(x),
+               kappa = matrix(c(0, 744, 2, 1e6, 1e5, 500, 1000, 0, 1e6), 3, byrow = TRUE)),
+  dead_end = list(res = matrix(c(9, 9, 9, 9, 1, 2, 3, 9, 9, 9, 9, 9), 3, byrow = TRUE),
+                  fun = function(x) if (isTRUE(x[2] == 9 && x[1] != 9)) 0 else 1 / mean(x),
+                  kappa = matrix(c(1e6, 0, 744, 1e5, 1e5, 1e6, 0, 500, 2, 1000, 1e6, 1e5), 3, byrow = TRUE)))
+
+crw_zero_check = function(mp, dir, kappa) {
+  rast = function(m) terra::rast(m, crs = "local")
+  ab = mp$res * 0 + 0.05
+  fd = mp$res * 0 + 0.1
+  k = if (is.matrix(kappa)) rast(kappa) else kappa
+  samc_obj = suppressWarnings(samc(rast(mp$res), rast(ab), rast(fd), model = crw_na_model(dir, k, mp$fun)))
+  ref = crw_na_ref(mp$res, ab, fd, dir, kappa, mp$fun)
+  lab = paste0("kappa = ", if (is.matrix(kappa)) "raster" else kappa)
+
+  expect_false(anyNA(samc_obj@data@f@x), label = lab)
+  expect_identical(samc_obj@crw_map, unname(ref$crw_map) + 0L)
+  expect_lt(max(abs(as.matrix(samc_obj$q_matrix) - ref$q)), 1e-12, label = lab)
+  expect_equal(Matrix::rowSums(samc_obj@data@f), samc_obj@data@t_abs, tolerance = 1e-14, label = lab)
+
+  surv = survival(samc_obj)
+  expect_true(all(is.finite(surv)), label = lab)
+  fm = solve(diag(nrow(ref$q)) - ref$q)
+  expect_equal(surv, as.vector(tapply(ref$prob * rowSums(fm), ref$node, sum)), tolerance = 1e-8, label = lab)
+}
+
+for (nm in names(crw_zero_maps)) {
+  for (dir in c(4, 8)) {
+    test_that(paste0("CRW with a transition value of 0 on the straightest move matches a reference model for large kappa (",
+                     nm, ", dir = ", dir, ")"), {
+      for (kappa in c(2, 500, 744, 1000, 1e5, 1e6)) crw_zero_check(crw_zero_maps[[nm]], dir, kappa)
+    })
+
+    test_that(paste0("CRW with a transition value of 0 on the straightest move matches a reference model for a kappa ",
+                     "raster with large values (", nm, ", dir = ", dir, ")"), {
+      crw_zero_check(crw_zero_maps[[nm]], dir, crw_zero_maps[[nm]]$kappa)
     })
   }
 }
