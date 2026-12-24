@@ -19,14 +19,14 @@ knitr::opts_chunk$set(
 
 ## Background
 
-The samc package currently supports a random-walk (RW) model. The random-walk is the default model that always has been used by the package. Version 3 made breaking changes to the samc() function to setup a structure for specifying different models, with plans for a correlated random-walk model in the future.
+The samc package supports two models: the random-walk (RW) and the correlated random-walk (CRW). The random-walk is the default model and has always been used by the package. Version 3 made breaking changes to the samc() function to set up a structure for specifying different models. The correlated random-walk uses this structure.
 
 ## Models
 
 Models in the samc package are defined as a list with various components depending on the context:
 
 ```
-list(name, fun, dir, sym)
+list(name, fun, dir, sym, dist, kappa)
 ```
 
 ### Random-Walk
@@ -38,29 +38,77 @@ The basic random-walk is the default model used by the package and uses the foll
 - `dir` can be either `4` or `8`
 - `sym` can be either `TRUE` or `FALSE`, and is used as an optimization when calculating transition probabilities.
 
+### Correlated Random-Walk
+
+In a correlated random-walk, the direction of each move depends on the direction of the previous move. The CRW uses the same properties as the RW:
+
+- `name`: must be set to `"CRW"`
+- `fun`: a function for calculating transition values from the data input, either a user defined function or the `"1/mean(x)"` named function.
+- `dir` can be either `4` or `8`
+- `sym` is optional and works the same as for the RW.
+
+Two additional properties describe the turning behavior:
+
+- `dist` specifies the distribution of turning angles. Currently, only `"vonMises"` is supported.
+- `kappa` is the concentration parameter of the von Mises distribution. It is a single non-negative number.
+
+The probability of each move out of a cell is its transition value times the von Mises weight of the turn, `exp(kappa * cos(angle))`, normalized over the moves out of the cell. The turning angle is the angle between the heading of the previous move and the heading of the next move. With `kappa = 0`, every turn has the same weight, and the movement between cells is the same as the RW. Larger values of `kappa` make turns less likely, so individuals tend to keep moving straight ahead. Where a move is unavailable, such as at the edge of the map or next to an `NA` cell, its probability is shared among the remaining moves. When an individual stays in a cell (see `fidelity` in `samc()`), it keeps its heading.
+
+The CRW only supports the `"direct"` and `"iter"` methods. Its transition matrix has one row for each heading out of each cell, so it needs considerably more memory than the RW for the same map. Every cell that individuals can be in must have at least one possible move to another cell. For lonlat rasters, the turning angles are not yet adjusted for the shape of the cells.
+
+#### Headings
+
+An `origin` for a CRW model can be a cell, the same as for the RW. Then the first move out of the cell has no previous heading and uses the normalized transition values out of the cell. To start with a specific heading, provide a two-column matrix with one row per origin: the cell number in the first column and the heading of the first move in the second. Headings are numbered as follows:
+
+```
+dir = 8      dir = 4
+
+1 2 3           1
+4   5         2   3
+6 7 8           4
+```
+
+For example, with `dir = 8`, `2` is up (north) and `6` is down and to the left (southwest). The cell must have a move in that heading. Metrics that take a single origin take a matrix with one row. When the matrix is paired with a `dest` input, `dest` must have one value for each row. A `dest` is always a cell, with any heading.
+
+Results are given for each cell, as a sum over the headings out of the cell, so `map()` works the same as for the RW. An `init` input also gives the amount in each cell; each amount is divided among the headings out of the cell by the normalized transition values out of the cell.
+
+Most metrics support CRW models. The exceptions are `dispersal()` without a `dest` input and `visitation_net()`.
 
 ## Examples
+
+The examples below start in a cell near the bottom of the map, with the first move up. As `kappa` increases, more of the visitation is concentrated straight above the origin.
 
 ```{r, message = FALSE, fig.show='hold', fig.width=5, fig.height=3, fig.align='center'}
 library("terra")
 library("samc")
 library("viridisLite")
 
-res_data <- samc::rasterize(example_toy_res)
-abs_data <- samc::rasterize(example_toy_res * 0 + 0.05)
+res_data = samc::rasterize(example_toy_res)
+abs_data = samc::rasterize(example_toy_res * 0 + 0.05)
 
 plot(res_data, main = "Resistance")
 
-rw_model <- list(fun = "1/mean(x)", dir = 8)
+rw_model = list(fun = "1/mean(x)", dir = 8)
+crw_model0 = list(name = "CRW", fun = "1/mean(x)", dir = 8, dist = "vonMises", kappa = 0) # A random walk after the first move
+crw_model2 = list(name = "CRW", fun = "1/mean(x)", dir = 8, dist = "vonMises", kappa = 2) # Moderate bias against turning
+crw_model8 = list(name = "CRW", fun = "1/mean(x)", dir = 8, dist = "vonMises", kappa = 8) # Very strong bias against turning
 
-samc_rw <- samc(res_data, abs_data, model = rw_model)
+samc_rw = samc(res_data, abs_data, model = rw_model)
+samc_crw0 = samc(res_data, abs_data, model = crw_model0)
+samc_crw2 = samc(res_data, abs_data, model = crw_model2)
+samc_crw8 = samc(res_data, abs_data, model = crw_model8)
 
 origin = 85 # Centered near the bottom
-dir = 1 # Up and left
+heading = 2 # Up
+crw_origin = matrix(c(origin, heading), 1)
 
-vis_rw <- as.vector(visitation(samc_rw, origin = origin))
+vis_rw = visitation(samc_rw, origin = origin)
+vis_crw0 = visitation(samc_crw0, origin = crw_origin)
+vis_crw2 = visitation(samc_crw2, origin = crw_origin)
+vis_crw8 = visitation(samc_crw8, origin = crw_origin)
 
-# The RW results
 plot(map(samc_rw, vis_rw), col = viridis(1024), main = "RW")
-
+plot(map(samc_crw0, vis_crw0), col = viridis(1024), main = "CRW (kappa = 0)")
+plot(map(samc_crw2, vis_crw2), col = viridis(1024), main = "CRW (kappa = 2)")
+plot(map(samc_crw8, vis_crw8), col = viridis(1024), main = "CRW (kappa = 8)")
 ```
