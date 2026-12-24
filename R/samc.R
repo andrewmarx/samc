@@ -259,8 +259,6 @@ setMethod(
 
                 samc_obj@data@t_abs = as.vector(terra::values(absorption))[terra::cells(absorption)]
             } else if (model$name == "CRW") {
-                warning("CRW support is currently experimental")
-
                 if (isTRUE(terra::is.lonlat(data))) warning("CRW does not properly adjust turning angles for lonlat yet.")
 
                 k = model$kappa

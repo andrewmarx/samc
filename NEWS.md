@@ -35,6 +35,7 @@
 
 ## Other changes
 
+- CRW models are no longer experimental, and `samc()` no longer gives a warning when creating them.
 - The `sym` model argument is now optional and defaults to `FALSE`. It only applies to user defined functions; the symmetry of a named function is fixed, and giving `sym` with a named function gives a warning that it has no effect.
 - Internal groundwork for a new way of creating models. Random walk model lists are now validated and converted to an internal model object, which is stored in the `model` slot of the `samc` object. Results are unchanged.
 - An unsupported named `fun` in the `model` list (for example `"x[2]"`, which is only supported by SSF models, for an RW model) is now reported by `samc()` before any other processing, with a message naming `fun` and the supported names. A `fun` that is not a function or a single string now gives an error naming `fun`.
