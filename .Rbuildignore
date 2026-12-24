@@ -8,6 +8,7 @@ other
 ^corridor example$
 ^.*\.Rproj$
 ^\.Rproj\.user$
+^(\.cl|CL.*\.md)
 ^README\.md$
 ^\.gitignore$
 ^codebits\.R$
@@ -23,3 +24,4 @@ index.md
 ^\.lintr$
 ^pkgdown$
 ^\.github$
+temp
