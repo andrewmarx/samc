@@ -31,6 +31,10 @@ Marx, A.J., Wang, C., Sefair, J.A., Acevedo, M.A. and Fletcher, R.J., Jr. (2020)
 
 This is a list of publications where the samc package was used in some way:
 
+- [**Predicting connectivity from movement trajectories and step selection**](https://doi.org/10.1002/ecog.08790) *Ecography (Oct 2026)*
+- [**The contribution of other effective area-based conservation measures (OECMs) to protecting global biodiversity**](https://doi.org/10.1038/s41467-025-63205-8) *Nature Communications (Aug 2025)*
+- [**Genetic origins and climate-induced erosion in economically important Asian walnuts**](https://doi.org/10.1111/cobi.70125) *Conservation Biology (Aug 2025)*
+- [**Landscape Connectivity Modelling for the African Savannah Elephant With Spatial Absorbing Markov Chain and Predicting the Regenerative Power of the Range in a Mesic Protected Area**](https://doi.org/10.1111/aje.70034) *African Journal of Ecology (Mar 2025)*
 - [**Predicting dispersal and conflict risk for wolf recolonization in Colorado**](http://dx.doi.org/10.1111/1365-2664.14504) *Journal of Applied Ecology (Sep 2023)*
 - [**A framework for linking dispersal biology to connectivity across landscapes**](http://dx.doi.org/10.1007/s10980-023-01741-8) *Landscape Ecology (Jul 2023)*
 - [**Comparison and parallel implementation of alternative moving-window metrics of the connectivity of protected areas across large landscapes**](http://dx.doi.org/10.1007/s10980-023-01619-9) *Landscape Ecology (Mar 2023)*
