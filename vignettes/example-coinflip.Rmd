@@ -71,7 +71,7 @@ First, the coin flip probabilities are defined using variables, which allows us 
 
 The last row and column of the matrix represents $HTH$, or the absorbing state. Notice that the last row makes it so that $HTH$ can only transition to itself, and never to a different state. This construction is explained in the [Overview background](overview.html#background-1).
 
-The remaining rows/columns represent the remaining possible combinations of 3 coin flips. Technically, this model assumes our starting point includes a sequence of 3 previous flips. However, if we decide to use $TTT$ as our initial starting point, it will take at least 3 flips to get to the target sequence, which is no different than starting from an empty sequence of flips. Contrast this with the sequence of $HHT$, which only requires one more $H$ flip for the $HTH$ sequence to occur.
+The remaining rows/columns represent the remaining possible combinations of 3 coin flips. Technically, this model assumes our starting point includes a sequence of 3 previous flips. However, if we decide to use $TTT$ as our initial starting point, it provides no useful progress toward H-T-H and it will take at least 3 flips to get to the target sequence, which is no different than starting from an empty sequence of flips. Contrast this with the sequence of $HHT$, which only requires one more $H$ flip for the $HTH$ sequence to occur.
 
 Finally, notice that the rows sum to `1`, which is required for the $P$ matrix. This makes sense because each row represents the transition probabilities for a state. Each state has a 100% probability of doing *something*, whether it's changing to a different transient state, an absorbing state, or back to the current state.
 
@@ -116,4 +116,4 @@ A third relevant metric is `dispersal()`. Rather than the expected number of tim
 ```{r}
 <<metric_3>>
 ```
-In this case, we're trying to find the probability of $TTT$ occurring within 5 flips. The results show the probability for every possible starting sequencing. For example, the seventh element, $HTT$ is only one flip away and has the highest probability of `0.59375`.
+In this case, we're trying to find the probability of $TTT$ occurring within 5 flips. The results show the probability for every possible starting sequence. For example, the seventh element, $HTT$, is only one flip away from $TTT$ and has the highest probability of `0.59375`: `0.5` from directly flipping a $T$, and `0.09375` from flipping a $H$ (reaching $TTH$) and then reaching $TTT$ within the remaining 4 flips.
